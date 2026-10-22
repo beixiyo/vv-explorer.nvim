@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.0 - 2026-10-22
+
+### Breaking
+
+- `state` 改由 `setup(opts, deps)` 的 `deps.state` 注入，`opts.state` 不再生效
+- `setup` 入参类型改为 `VVExplorerOpts`，移除 `VVExplorerResolvedConfig`，不保留别名
+
+### Changed
+
+- 新增 `get_config()`；配置只在 `setup()` 解析一次，合并前深拷贝默认值
+- `git`、`diagnostics`、`directory_preview`、`execute`、`trash` 设为 `false` 禁用，`true` 取默认值
+- 持久化宽度只作为面板初始宽度，不再回写配置的 `width`
+
+### Fixed
+
+- 面板内 `I` 切换 `show_ignored` 会写回默认配置，影响之后的 `setup()` 与新建面板
+
 ## 0.5.0 - 2026-10-04
 
 ### Added

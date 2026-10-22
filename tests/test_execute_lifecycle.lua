@@ -72,14 +72,14 @@ T["连续执行、root 代际与源窗口关闭取消旧确认"] = function()
       win = vim.api.nvim_get_current_win(),
       root = { path = cwd },
       node = { path = cwd .. '/first.lua', is_dir = false },
-      opts = {
+      opts = require('vv-explorer.config').resolve({
         execute = {
           run = function(_, ctx)
             state.runs = (state.runs or 0) + 1
             state.last_ctx = ctx
           end,
         },
-      },
+      }),
     }
 
     -- 连续 execute 使用同一个确认槽位，旧确认的回调必须成为 no-op

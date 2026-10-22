@@ -189,9 +189,9 @@ function M.render(state)
   local rows = Tree.flatten(state.root, {
     hidden = state.opts.hidden,
     group_empty_dirs = state.opts.group_empty_dirs,
-    custom_globs = state.opts.filter and state.opts.filter.custom,
+    custom_globs = state.opts.filter.custom,
     is_ignored = state.git and state.git.is_ignored,
-    show_ignored = state.opts.git and state.opts.git.show_ignored,
+    show_ignored = state.opts.git.show_ignored,
     is_tracked = state.git and state.git.is_tracked,
   })
   state.rows = rows

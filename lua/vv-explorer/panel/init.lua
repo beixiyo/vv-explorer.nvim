@@ -16,9 +16,12 @@ local Window = require('vv-explorer.window')
 
 local M = {}
 
-local config = Config.resolve()
+-- 由 setup 注入的已解析配置，只读；setup 之前为 nil
+local config ---@type VVExplorerConfig
 local state = nil ---@type table?
 local panel_state = nil ---@type VVStateHandle?
+-- 新建面板的初始宽度：持久化宽度合法时优先，否则取 config.width；不回写 config
+local initial_width ---@type integer
 local save_width_debounced = nil ---@type fun()?
 local cancel_width_save = nil ---@type fun()?
 local cancel_follow = nil ---@type fun()?
@@ -27,7 +30,7 @@ local suspend_generation = 0
 local dnd_attached = false
 
 local function save_open_intent(open)
-  if config.persist_open and panel_state then
+  if panel_state and config.persist_open then
     panel_state:set('open', open)
   end
 end
@@ -53,7 +56,7 @@ local function remember_width()
   if state.win and vim.api.nvim_win_is_valid(state.win) and not is_sole_window() then
     state._tracked_width = vim.api.nvim_win_get_width(state.win)
   end
-  if state.opts and Config.is_valid_width(state._tracked_width) then
+  if Config.is_valid_width(state._tracked_width) then
     state.opts.width = state._tracked_width
   end
   save_width()
@@ -155,7 +158,7 @@ local function attach_window_lifecycle()
 
         local saved_width = state._tracked_width
         vim.api.nvim_set_current_win(state.win)
-        local position = state.opts and state.opts.position or 'left'
+        local position = state.opts.position
         vim.cmd(position == 'right' and 'topleft vnew' or 'botright vnew')
         vim.bo.buflisted = false
         vim.bo.bufhidden = 'wipe'
@@ -232,17 +235,17 @@ local function attach_setup_lifecycle()
   })
 end
 
----@param resolved_config VVExplorerResolvedConfig
-function M.setup(resolved_config)
+---@param resolved_config VVExplorerConfig 已解析配置，面板只读不改
+---@param deps? VVExplorerDeps
+function M.setup(resolved_config, deps)
   -- 重配使旧启动恢复与旧 suspend 回调失效，不能让旧意图作用于新配置
   suspend_generation = suspend_generation + 1
   config = resolved_config
-  panel_state = config.state or require('vv-utils.state').register('vv-explorer', 'panel')
-  config.state = panel_state
+  panel_state = (deps and deps.state) or require('vv-utils.state').register('vv-explorer', 'panel')
   is_exiting = false
 
   local persisted_width = panel_state:get('width')
-  if Config.is_valid_width(persisted_width) then config.width = persisted_width end
+  initial_width = Config.is_valid_width(persisted_width) and persisted_width or config.width
 
   if cancel_width_save then cancel_width_save() end
   save_width_debounced, cancel_width_save = require('vv-utils.timer').debounce(save_width, 120)
@@ -275,6 +278,7 @@ end
 
 ---@param opts {cwd?:string, focus?:boolean}?
 function M.open(opts)
+  assert(config, 'vv-explorer: call setup() before open()')
   opts = opts or {}
   if M.is_open() then
     if opts.focus ~= false and state then vim.api.nvim_set_current_win(state.win) end
@@ -284,20 +288,24 @@ function M.open(opts)
   suspend_generation = suspend_generation + 1
 
   if state and state.buf and vim.api.nvim_buf_is_valid(state.buf) then
-    local win, previous_win = Window.open_split(state.buf, state.opts or config)
+    local win, previous_win = Window.open_split(state.buf, state.opts)
     state.win = win
     state.prev_win = previous_win
     ensure_unique_window()
+
     state._skip_preview = true
     Actions.subscribe_clipboard(state)
     Actions.sync_clipboard(state)
     Tree.refresh(state.root)
     Git.refresh_if_dirty(state)
-    if state.opts and state.opts.diagnostics and state.opts.diagnostics.enabled then
+
+    if state.opts.diagnostics.enabled then
       Diagnostics.refresh(state)
     end
+
     Render.render(state)
     state._skip_preview = nil
+
     attach_window_close(win)
     save_open_intent(true)
     restore_previous_focus(opts, previous_win)
@@ -305,16 +313,21 @@ function M.open(opts)
   end
 
   local cwd = opts.cwd or config.cwd or vim.fn.getcwd()
+
+  -- 面板运行时副本：toggle_hidden / toggle_gitignored / 宽度跟踪会改写它，不能与 config 共享引用
+  local panel_opts = vim.deepcopy(config)
+  panel_opts.width = initial_width
+
   local buf = Window.create_buf()
-  local win, previous_win = Window.open_split(buf, config)
+  local win, previous_win = Window.open_split(buf, panel_opts)
 
   state = {
     buf = buf,
     win = win,
     prev_win = previous_win,
     root = Tree.new_root(cwd),
-    opts = vim.tbl_deep_extend('force', {}, config),
-    _tracked_width = config.width,
+    opts = panel_opts,
+    _tracked_width = panel_opts.width,
   }
   state.on_after_render = function(current)
     if current._rescan_watches then current._rescan_watches() end

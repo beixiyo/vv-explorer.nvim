@@ -23,7 +23,7 @@ function L.attach(M, H)
       if not f.index_rels then
         f.index_rels = Filter.build_rels(f.index, state.root.path)
       end
-      f.matched = Filter.match(f.index, f.index_rels, state.root.path, f.query, f.mode, state.opts.filter and state.opts.filter.max_results)
+      f.matched = Filter.match(f.index, f.index_rels, state.root.path, f.query, f.mode, state.opts.filter.max_results)
     end
     f.searching = false
     -- 仅在「过滤结果刚变化」时让 render_filter 自动滚到最佳匹配；导航/增量重渲不触发
@@ -162,8 +162,8 @@ function L.attach(M, H)
     local request = f.index_scope:begin({ key = 'build' })
     local ok, cancel = Filter.build_index(root_path, {
       hidden = state.opts.hidden,
-      show_ignored = state.opts.git and state.opts.git.show_ignored,
-      custom = state.opts.filter and state.opts.filter.custom,
+      show_ignored = state.opts.git.show_ignored,
+      custom = state.opts.filter.custom,
 
       on_error = function()
         if not request:dispose() then return end

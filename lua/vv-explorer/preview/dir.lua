@@ -111,7 +111,7 @@ end
 ---@param path string
 function M.preview(state, path)
   local config = state.opts.directory_preview
-  if not config or not config.enabled then return end
+  if not config.enabled then return end
 
   local abs = vim.fs.normalize(vim.fn.fnamemodify(path, ':p'))
   local main = MainWin.find_main_win(state.win, state)
@@ -161,7 +161,7 @@ end
 ---@param path string
 function M.scan(state, path)
   local config = state.opts.directory_preview
-  if not config or not config.enabled or not config.recursive then return end
+  if not config.enabled or not config.recursive then return end
 
   local abs = vim.fs.normalize(vim.fn.fnamemodify(path, ':p'))
   local main = MainWin.find_main_win(state.win, state)

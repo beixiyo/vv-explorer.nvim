@@ -45,7 +45,7 @@ end
 
 ---打开任意动作对话框；open 只接收 emit/cancel，不取得业务 state
 ---@param state table
----@param opts {open:fun(emit:fun(action:string), cancel:fun()):table?, on_action?:fun(action:string), on_cancel?:fun(), on_stale?:fun(action:string), is_current?:fun():boolean}
+---@param opts {open:fun(emit:fun(action:string), cancel:fun()):(table?), on_action?:fun(action:string), on_cancel?:fun(), on_stale?:fun(action:string), is_current?:fun():boolean}
 ---@return table? handle
 function M.open(state, opts)
   local scope = ensure_scope(state)

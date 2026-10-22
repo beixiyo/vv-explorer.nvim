@@ -48,8 +48,7 @@ local M = {}
 
 ---@class VVExplorerConfig
 ---@field position 'left'|'right' @default 'left'
----@field width integer @default 32
----@field state VVStateHandle? 持久状态容器；默认注册 `vv-explorer/panel`
+---@field width integer 初始宽度；`vv-explorer/panel` 状态里存有合法的持久化宽度时以持久化值为准 @default 32
 ---@field persist_open boolean 跨 Neovim 会话恢复上次的打开状态 @default false
 ---@field hidden boolean 显示 dotfile（`.` 开头） @default false
 ---@field group_empty_dirs boolean 单链 dir 合并显示 @default true
@@ -59,35 +58,55 @@ local M = {}
 ---@field watch boolean libuv fs_event 自动刷新 @default true
 ---@field follow_file boolean 切换 buffer 时自动在树中展开并高亮对应文件（不抢焦点） @default true
 ---@field follow_file_debounce_ms integer follow_file BufEnter 防抖延迟（毫秒），用于快速 buffer 切换场景；0 = 不防抖 @default 0
----@field cwd string? 默认根目录（nil → vim.fn.getcwd()） @default nil
+---@field cwd string? 默认根目录；nil 表示打开时取 `vim.fn.getcwd()` @default nil
 ---@field sync_cwd_on_cd 'tab'|'global'|false `]`/`[` 切根时把 cwd 同步到新根，让 telescope / grep / `:terminal` / vv-git 跟随；`'tab'` = `tcd`（只影响 explorer 所在 tab），`'global'` = `cd`（整个 nvim），`false` = 不动 cwd @default 'tab'
----@field icon_rules VVExplorerIconRule[] @default {}
+---@field icon_rules VVExplorerIconRule[] 给出时整体替换默认列表 @default {}
 ---@field filter VVExplorerFilterConfig @default { custom = {}, max_results = 1000, debounce_threshold = 5000, debounce_max_ms = 500 }
----@field git VVExplorerGitConfig|boolean @default { enabled = true, show_ignored = false }
----@field diagnostics VVExplorerDiagnosticsConfig|boolean @default { enabled = true }
+---@field git VVExplorerGitConfig 输入可简写为布尔值，见 `VVExplorerOpts` @default { enabled = true, show_ignored = false }
+---@field diagnostics VVExplorerDiagnosticsConfig 输入可简写为布尔值，见 `VVExplorerOpts` @default { enabled = true }
 ---@field binary VVExplorerBinaryConfig @default { intercept = true, extensions = { ... } }
----@field directory_preview VVExplorerDirectoryPreviewConfig|boolean 目录属性预览；设 false 时光标停在目录上不改变主窗 @default { enabled = true, recursive = true, scan_on_demand = true, auto_scan_max_entries = 1000, max_entries = 200000, budget_ms = 8 }
----@field execute VVExplorerExecuteConfig|boolean `X` 按文件类型执行光标文件 @default { enabled = true, confirm = true, opts = {} }
----@field trash VVExplorerTrashConfig|boolean @default { enabled = true, max_items = 5000, warn_size_mb = 500, scan_on_open = true }
+---@field directory_preview VVExplorerDirectoryPreviewConfig 目录属性预览；`enabled = false` 时光标停在目录上不改变主窗。输入可简写为布尔值，见 `VVExplorerOpts` @default { enabled = true, recursive = true, scan_on_demand = true, auto_scan_max_entries = 1000, max_entries = 200000, budget_ms = 8 }
+---@field execute VVExplorerExecuteConfig `X` 按文件类型执行光标文件。输入可简写为布尔值，见 `VVExplorerOpts` @default { enabled = true, confirm = true, opts = {} }
+---@field trash VVExplorerTrashConfig 输入可简写为布尔值，见 `VVExplorerOpts` @default { enabled = true, max_items = 5000, warn_size_mb = 500, scan_on_open = true }
 ---@field clipboard VVExplorerClipboardConfig 跨 Neovim 实例共享的文件剪贴板 @default { conflict = 'prompt' }
 ---@field yank_notify boolean `Y` / 右键复制路径成功后是否 notify；剪贴板写入失败由 Neovim 照常报错，不受影响 @default false
 ---@field select_move_down boolean 多选时 Tab 切换选中后自动将光标下移一行 @default true
 ---@field lsp_rename_timeout_ms integer rename 与本实例 cut 粘贴时 willRenameFiles 请求的超时毫秒数（cut 粘贴整批只发一次请求，只计时一次），超时后继续执行文件移动 @default 5000
 ---@field global_mappings VVExplorerGlobalMappings|false 全局快捷键（整个 nvim 范围）；设 false 禁用所有 @default { toggle = '<leader>E', reveal = '<leader>e' }
----@field mappings table<string, string|false|fun(state:table)> 树 buffer 内的 normal 模式键位表；value 可为内置 action 名、false 禁用、或自定义函数（接收 state） @default { ... }
+---@field mappings table<string, string|false|fun(state:table)> 树 buffer 内的 normal 模式键位表，与默认表按键合并；value 可为内置 action 名、false 禁用该键、或自定义函数（接收 state） @default { ... }
 
----@class VVExplorerResolvedConfig: VVExplorerConfig
----@field git VVExplorerGitConfig
----@field diagnostics VVExplorerDiagnosticsConfig
----@field execute VVExplorerExecuteConfig
----@field trash VVExplorerTrashConfig
----@field clipboard VVExplorerClipboardConfig
----@field directory_preview VVExplorerDirectoryPreviewConfig
+---运行时依赖，不属于用户配置，不进入 `VVExplorerOpts`
+---@class VVExplorerDeps
+---@field state? VVStateHandle 面板持久状态容器（打开意图、宽度）；缺省注册 `vv-explorer/panel`
 
+-- 输入类型：由 Config 派生，嵌套表各自 partial
+-- git / diagnostics / directory_preview / execute / trash 额外接受布尔简写：
+--   false = 禁用（等价于 `{ enabled = false }`，其余字段取默认值）
+--   true  = 整表取默认值（与不写相同）
+---@class (partial) VVExplorerFilterOpts: VVExplorerFilterConfig
+---@class (partial) VVExplorerGitOpts: VVExplorerGitConfig
+---@class (partial) VVExplorerDiagnosticsOpts: VVExplorerDiagnosticsConfig
+---@class (partial) VVExplorerGlobalMappingsOpts: VVExplorerGlobalMappings
+---@class (partial) VVExplorerBinaryOpts: VVExplorerBinaryConfig
+---@class (partial) VVExplorerDirectoryPreviewOpts: VVExplorerDirectoryPreviewConfig
+---@class (partial) VVExplorerExecuteOpts: VVExplorerExecuteConfig
+---@class (partial) VVExplorerTrashOpts: VVExplorerTrashConfig
+---@class (partial) VVExplorerClipboardOpts: VVExplorerClipboardConfig
+---@class (partial) VVExplorerOpts: VVExplorerConfig
+---@field filter? VVExplorerFilterOpts
+---@field git? VVExplorerGitOpts|boolean
+---@field diagnostics? VVExplorerDiagnosticsOpts|boolean
+---@field binary? VVExplorerBinaryOpts
+---@field directory_preview? VVExplorerDirectoryPreviewOpts|boolean
+---@field execute? VVExplorerExecuteOpts|boolean
+---@field trash? VVExplorerTrashOpts|boolean
+---@field clipboard? VVExplorerClipboardOpts
+---@field global_mappings? VVExplorerGlobalMappingsOpts|false
+
+---@type VVExplorerConfig
 local defaults = {
   position = 'left',
   width = 32,
-  state = nil,
   persist_open = false,
   hidden = false,
   group_empty_dirs = true,
@@ -219,22 +238,25 @@ function M.is_valid_width(value)
   return type(value) == 'number' and value > 0 and value % 1 == 0
 end
 
----@param opts VVExplorerConfig?
----@return VVExplorerResolvedConfig
-function M.resolve(opts)
-  local configured_state = opts and opts.state
-  local config = vim.tbl_deep_extend('force', {}, defaults, opts or {})
-  config.state = configured_state
+-- 接受布尔简写的子表：false 禁用、true 取默认，归一化后一律为完整子表
+local SWITCHABLE_KEYS = { 'git', 'diagnostics', 'directory_preview', 'execute', 'trash' }
 
-  for _, key in ipairs({ 'trash', 'git', 'diagnostics', 'execute', 'directory_preview' }) do
+---把用户输入合并为完整配置；只在 API 边界调用一次，返回值不与 defaults 共享引用
+---@param opts? VVExplorerOpts
+---@return VVExplorerConfig
+function M.resolve(opts)
+  local config = vim.tbl_deep_extend('force', vim.deepcopy(defaults), opts or {})
+
+  for _, key in ipairs(SWITCHABLE_KEYS) do
+    local default_section = defaults[key] --[[@as table]]
     if config[key] == false then
-      config[key] = { enabled = false }
+      config[key] = vim.tbl_extend('force', vim.deepcopy(default_section), { enabled = false })
     elseif config[key] == true then
-      config[key] = vim.tbl_deep_extend('force', {}, defaults[key])
+      config[key] = vim.deepcopy(default_section)
     end
   end
 
-  local conflict = config.clipboard and config.clipboard.conflict
+  local conflict = config.clipboard.conflict
   if conflict ~= 'prompt' and conflict ~= 'overwrite' and conflict ~= 'increment' then
     error("vv-explorer: clipboard.conflict must be 'prompt', 'overwrite', or 'increment'")
   end
@@ -243,7 +265,6 @@ function M.resolve(opts)
     error('vv-explorer: yank_notify must be a boolean')
   end
 
-  ---@cast config VVExplorerResolvedConfig
   return config
 end
 

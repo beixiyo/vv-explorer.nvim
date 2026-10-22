@@ -94,7 +94,6 @@ T["面板宽度持久化、重开、外部关闭与重复 setup 释放状态"] =
     assert(vim.fn.maparg('<F31>', 'n') == '', '禁用全局映射必须移除插件持有的映射')
 
     explorer.setup({
-      state = handle,
       width = 33,
       preview = false,
       watch = false,
@@ -103,12 +102,11 @@ T["面板宽度持久化、重开、外部关闭与重复 setup 释放状态"] =
       diagnostics = false,
       trash = false,
       global_mappings = false,
-    })
+    }, { state = handle })
     vim.wait(100, function() return explorer.is_open() end)
     assert(not explorer.is_open(), '默认配置不得恢复已保存的打开状态，必须显式启用 persist_open')
 
     explorer.setup({
-      state = handle,
       width = 33,
       persist_open = true,
       preview = false,
@@ -118,7 +116,7 @@ T["面板宽度持久化、重开、外部关闭与重复 setup 释放状态"] =
       diagnostics = false,
       trash = false,
       global_mappings = false,
-    })
+    }, { state = handle })
 
     vim.wait(100, function() return explorer.is_open() end)
     assert(explorer.is_open(), 'setup 必须按持久化打开意图恢复 explorer')
@@ -203,13 +201,14 @@ T['重配关闭持久恢复时旧启动回调不得打开面板'] = function()
       get = function(_, key, default) return values[key] == nil and default or values[key] end,
       set = function(_, key, value) values[key] = value; return true end,
     }
+    local deps = { state = handle }
     local opts = {
-      state = handle, cwd = vim.env.VV_TEST_TMP,
+      cwd = vim.env.VV_TEST_TMP,
       preview = false, watch = false, follow_file = false,
       git = false, diagnostics = false, trash = false, global_mappings = false,
     }
-    explorer.setup(vim.tbl_extend('force', opts, { persist_open = true }))
-    explorer.setup(vim.tbl_extend('force', opts, { persist_open = false }))
+    explorer.setup(vim.tbl_extend('force', opts, { persist_open = true }), deps)
+    explorer.setup(vim.tbl_extend('force', opts, { persist_open = false }), deps)
     vim.wait(100, function() return false end)
 
     assert(not explorer.is_open(), '旧 setup 的恢复回调不得越过新配置 persist_open=false')
@@ -222,13 +221,14 @@ T['启动恢复交付前显式关闭不得随后被重新打开'] = function()
     local explorer = require('vv-explorer')
     local values = { open = true }
     explorer.setup({
+      cwd = vim.env.VV_TEST_TMP, persist_open = true,
+      preview = false, watch = false, follow_file = false,
+      git = false, diagnostics = false, trash = false, global_mappings = false,
+    }, {
       state = {
         get = function(_, key, default) return values[key] == nil and default or values[key] end,
         set = function(_, key, value) values[key] = value; return true end,
       },
-      cwd = vim.env.VV_TEST_TMP, persist_open = true,
-      preview = false, watch = false, follow_file = false,
-      git = false, diagnostics = false, trash = false, global_mappings = false,
     })
     explorer.close()
     vim.wait(100, function() return false end)

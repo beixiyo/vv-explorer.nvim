@@ -29,7 +29,6 @@ return function()
 
   local explorer = require('vv-explorer')
   explorer.setup({
-    state = mapping_handle,
     persist_open = false,
     cwd = mapping_root,
     preview = false,
@@ -39,7 +38,7 @@ return function()
     diagnostics = false,
     trash = false,
     global_mappings = false,
-  })
+  }, { state = mapping_handle })
   explorer.open()
 
   local explorer_buf = vim.api.nvim_get_current_buf()

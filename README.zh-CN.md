@@ -56,7 +56,7 @@
   },
   event = 'VimEnter', -- persist_open 要在未按快捷键时自动恢复，需要启动期加载
   keys = { '<leader>e', '<leader>E' },
-  ---@type VVExplorerConfig
+  ---@type VVExplorerOpts
   opts = {},
 }
 ```
@@ -66,12 +66,11 @@
 所有选项及默认值：
 
 ```lua
----@type VVExplorerConfig
+---@type VVExplorerOpts
 opts = {
   position = 'left',           -- 'left' | 'right'
   width = 32,                  -- 初始宽度；手动 resize 后由 vv-utils.state 持久化
   persist_open = false,        -- 设 true 时在下次 Neovim 会话恢复上次的打开/关闭状态
-  state = nil,                 -- 可选 VVStateHandle（默认 vv-explorer/panel）
   hidden = false,              -- 显示 dotfile（'.' 键切换）
   group_empty_dirs = true,     -- 单链目录合并
   preview = true,              -- 不打开自动预览

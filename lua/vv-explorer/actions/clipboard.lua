@@ -209,7 +209,7 @@ function M.attach(Actions, H, context)
     end
     state._transferring = true
 
-    local timeout_ms = state.opts and state.opts.lsp_rename_timeout_ms or 5000
+    local timeout_ms = state.opts.lsp_rename_timeout_ms
     ---@type VVExplorerLspPendingEdits?
     local pending
     ---@type vv-utils.loading.Handle?

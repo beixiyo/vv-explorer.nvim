@@ -57,7 +57,7 @@
   },
   event = 'VimEnter', -- Required when persist_open should restore without pressing a key first
   keys = { '<leader>e', '<leader>E' },
-  ---@type VVExplorerConfig
+  ---@type VVExplorerOpts
   opts = {},
 }
 ```
@@ -67,12 +67,11 @@
 All options and their defaults:
 
 ```lua
----@type VVExplorerConfig
+---@type VVExplorerOpts
 opts = {
   position = 'left',           -- 'left' | 'right'
   width = 32,                  -- Initial width; manual resize is persisted by vv-utils.state
   persist_open = false,        -- Set true to restore the previous open/closed state on the next Neovim session
-  state = nil,                 -- Optional VVStateHandle (default: vv-explorer/panel)
   hidden = false,              -- Show dotfiles (toggle with '.')
   group_empty_dirs = true,     -- Merge single-child directory chains
   preview = true,              -- Automatically preview without opening

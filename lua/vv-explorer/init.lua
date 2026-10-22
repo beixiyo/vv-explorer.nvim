@@ -1,7 +1,8 @@
 -- vv-explorer.nvim 公共 facade
 --
 -- 公共 API：
---   require('vv-explorer').setup(opts)
+--   require('vv-explorer').setup(opts, deps)
+--   require('vv-explorer').get_config()
 --   require('vv-explorer').open({ cwd?, focus? })
 --   require('vv-explorer').close()
 --   require('vv-explorer').suspend({ focus? })
@@ -18,6 +19,7 @@ local MainWin = require('vv-explorer.preview.main_win')
 
 local M = {}
 
+local config = Config.resolve() ---@type VVExplorerConfig
 local owned_global_mappings = {}
 
 ---@param lhs string
@@ -141,16 +143,24 @@ local function register_global_mappings(mappings)
   end
 end
 
----@param opts VVExplorerConfig?
-function M.setup(opts)
-  local config = Config.resolve(opts)
+---配置并启用 explorer；重复调用会以新配置整体替换旧配置
+---@param opts? VVExplorerOpts
+---@param deps? VVExplorerDeps
+function M.setup(opts, deps)
+  config = Config.resolve(opts)
 
   Icons.compile(config.icon_rules)
   register_highlights()
   MainWin.setup_editor_history()
   register_commands()
   register_global_mappings(config.global_mappings)
-  Panel.setup(config)
+  Panel.setup(config, deps)
+end
+
+---获取当前解析后的配置（副本，修改不影响运行中的 explorer）
+---@return VVExplorerConfig
+function M.get_config()
+  return vim.deepcopy(config)
 end
 
 M.is_open = Panel.is_open

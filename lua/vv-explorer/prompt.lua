@@ -21,9 +21,9 @@ local M = {}
 ---@return fun(): integer
 local function make_debounce(state)
   return function()
-    local fo = (state.opts and state.opts.filter) or {}
-    local threshold = fo.debounce_threshold or 5000
-    local max_ms = fo.debounce_max_ms or 600
+    local fo = state.opts.filter
+    local threshold = fo.debounce_threshold
+    local max_ms = fo.debounce_max_ms
     local count = (state.filter and state.filter.index and #state.filter.index) or 0
     if count >= threshold then return math.min(max_ms, math.floor(count / 100)) end
     return 30

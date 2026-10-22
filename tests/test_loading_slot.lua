@@ -24,7 +24,7 @@ T["长路径 loading 覆盖图标槽且保持字符边界，不向不可见路�
     vim.fn.writefile({ 'x' }, temporary .. '/nested/inner.ts')
 
     local buf = vim.api.nvim_create_buf(false, true)
-    local state = { root = Tree.new_root(temporary), buf = buf, opts = {} }
+    local state = { root = Tree.new_root(temporary), buf = buf, opts = require('vv-explorer.config').resolve() }
     Tree.expand_to(state.root, temporary .. '/nested/inner.ts')
     Render.render(state)
 

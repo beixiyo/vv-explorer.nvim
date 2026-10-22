@@ -167,7 +167,7 @@ function M.discard_info_preview(state)
 
   -- 二、三级都在 win 的窗口与 tabpage 上下文中执行：restore_main_win 和 vv-dashboard
   -- 都是「在当前窗口打开」的语义，不切上下文就会把内容推到用户当前所在的另一个 tab
-  local restore = state.opts and state.opts.restore_main_win
+  local restore = state.opts.restore_main_win
   pcall(vim.api.nvim_win_call, win, function()
     -- ② 用户自定义策略优先，它比内置适配更清楚该显示什么；报错也不能中断后续兜底
     if restore then
@@ -258,7 +258,7 @@ function M.attach(state)
     end
   end
 
-  local debounce_ms = state.opts and state.opts.preview_debounce_ms or 0
+  local debounce_ms = state.opts.preview_debounce_ms
   local callback
   if debounce_ms > 0 then
     local cancel

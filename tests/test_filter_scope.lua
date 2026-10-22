@@ -210,7 +210,7 @@ T["过滤索引请求取消旧任务，过期结果与关闭后回调不得回�
         vim.notify = function() end
         local failure_state = {
           root = { path = '/broken' },
-          opts = { hidden = false, git = {}, filter = {} },
+          opts = require('vv-explorer.config').resolve({ hidden = false }),
         }
         M.start_filter(failure_state)
         assert(active_handle.kills == 1, '动作层构建失败必须释放已启动生产者')
@@ -243,7 +243,7 @@ T["过滤索引请求取消旧任务，过期结果与关闭后回调不得回�
 
         local dynamic_state = {
           root = { path = '/dynamic' },
-          opts = { hidden = false, git = { show_ignored = true }, filter = {} },
+          opts = require('vv-explorer.config').resolve({ hidden = false, git = { show_ignored = true } }),
         }
         M.start_filter(dynamic_state)
         assert(#dynamic_calls == 2, '动态流水线必须启动 tracked 与 untracked 生产者')
@@ -284,7 +284,7 @@ T["过滤索引请求取消旧任务，过期结果与关闭后回调不得回�
         calls = fake_system()
         local state = {
           root = { path = '/old' },
-          opts = { hidden = false, git = {}, filter = {} },
+          opts = require('vv-explorer.config').resolve({ hidden = false }),
         }
 
         M.start_filter(state)
@@ -324,7 +324,7 @@ T["过滤索引请求取消旧任务，过期结果与关闭后回调不得回�
         } })
         local sync_state = {
           root = { path = '/sync-action' },
-          opts = { hidden = false, git = {}, filter = {} },
+          opts = require('vv-explorer.config').resolve({ hidden = false }),
         }
         M.start_filter(sync_state)
         assert(#sync_calls == 1)

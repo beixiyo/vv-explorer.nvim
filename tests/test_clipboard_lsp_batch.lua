@@ -192,7 +192,7 @@ T["剪切整批成功、部分失败与迟到 LSP 编辑正确结算并保留完
         root = { path = f.dst, name = 'dst', is_dir = true },
         buf = buf,
         path_to_row = { [f.src .. '/a.ts'] = 1, [f.src .. '/b.ts'] = 2 },
-        opts = { clipboard = { conflict = 'increment' }, lsp_rename_timeout_ms = 1000 },
+        opts = require('vv-explorer.config').resolve({ clipboard = { conflict = 'increment' }, lsp_rename_timeout_ms = 1000 }),
       }
     end
 

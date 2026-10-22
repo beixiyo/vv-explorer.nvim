@@ -132,7 +132,7 @@ function L.attach(M, H)
 
   function M.yank_abs_path(state)
     H.ensure_state_fields(state)
-    local notify = state.opts.yank_notify == true
+    local notify = state.opts.yank_notify
     local paths = H.selected_paths(state)
     if #paths > 0 then
       Editor.copy(table.concat(paths, '\n'), { title = 'vv-explorer', silent = not notify })
@@ -175,7 +175,7 @@ function L.attach(M, H)
     -- 新的执行请求拥有同一确认槽位；无论后续解析成功与否，都先淘汰旧确认
     DialogLifecycle.cancel(state)
 
-    local cfg = state.opts.execute or {}
+    local cfg = state.opts.execute
     if cfg.enabled == false then return end
 
     local node = H.node_under_cursor(state)
@@ -301,7 +301,6 @@ function L.attach(M, H)
   end
 
   function M.toggle_gitignored(state)
-    state.opts.git = state.opts.git or {}
     state.opts.git.show_ignored = not state.opts.git.show_ignored
     H.invalidate_filter_index(state)
     Render.render(state)
@@ -343,7 +342,7 @@ function L.attach(M, H)
       state.selection[node.path] = true
     end
     Render.render(state)
-    if state.opts.select_move_down ~= false then
+    if state.opts.select_move_down then
       local last = vim.api.nvim_buf_line_count(state.buf)
       local lnum = vim.api.nvim_win_get_cursor(state.win)[1]
       if lnum < last then

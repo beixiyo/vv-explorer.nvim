@@ -194,7 +194,7 @@ T["预览其他分屏的固定 buffer 不重新加入当前分组"] = function()
       vim.bo[explorer_buf].filetype = 'vv-explorer'
       Preview.remember_editor_win(top)
 
-      Preview.preview_file({ win = explorer_win, opts = { binary = { intercept = false } } }, b_path)
+      Preview.preview_file({ win = explorer_win, opts = require('vv-explorer.config').resolve({ binary = { intercept = false } }) }, b_path)
       vim.wait(100)
 
       assert(vim.api.nvim_win_get_buf(top) == b, '上方分屏未预览 b')
@@ -250,7 +250,7 @@ T["无扩展名二进制显示属性并释放临时 buffer"] = function()
 
       local state = {
         win = explorer_win,
-        opts = { binary = { intercept = true, extensions = {} } },
+        opts = require('vv-explorer.config').resolve({ binary = { intercept = true, extensions = {} } }),
       }
       Preview.preview_file(state, binary_path)
 

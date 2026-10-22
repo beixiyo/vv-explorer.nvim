@@ -50,13 +50,13 @@ T["执行计划向 Lua 与终端传递 cwd，启动失败明确报告"] = functi
     local received
     Actions.execute({
       node = { path = cwd .. '/src/main.rs', is_dir = false },
-      opts = {
+      opts = require('vv-explorer.config').resolve({
         execute = {
           run = function(cmd, ctx)
             received = { cmd = cmd, ctx = ctx }
           end,
         },
-      },
+      }),
     })
 
     assert(received, '自定义执行器必须收到解析后的计划')
@@ -74,14 +74,14 @@ T["执行计划向 Lua 与终端传递 cwd，启动失败明确报告"] = functi
     local failed_runner_called = false
     Actions.execute({
       node = { path = cwd .. '/src/main.rs', is_dir = false },
-      opts = {
+      opts = require('vv-explorer.config').resolve({
         execute = {
           confirm = false,
           run = function()
             failed_runner_called = true
           end,
         },
-      },
+      }),
     })
     assert(not failed_runner_called, 'cwd 不可用时不得启动执行器')
     assert(#notifications == 1 and notifications[1]:find('working directory does not exist', 1, true),
@@ -92,7 +92,7 @@ T["执行计划向 Lua 与终端传递 cwd，启动失败明确报告"] = functi
     vim.fn.jobstart = function() return -1 end
     Actions.execute({
       node = { path = cwd .. '/src/main.rs', is_dir = false },
-      opts = { execute = { confirm = false } },
+      opts = require('vv-explorer.config').resolve({ execute = { confirm = false } }),
     })
     vim.fn.jobstart = original_jobstart
     assert(#notifications == 2 and notifications[2]:find('could not start runner', 1, true),

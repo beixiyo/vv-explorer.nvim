@@ -154,7 +154,7 @@ T["展开、聚焦、创建与改名经过 actions 接线并按顺序同步 buff
       win = vim.api.nvim_get_current_win(),
       name_cols = { [1] = 0 },
       selection = {},
-      opts = { clipboard = { conflict = 'increment' } },
+      opts = require('vv-explorer.config').resolve({ clipboard = { conflict = 'increment' } }),
     }
 
     Actions.copy_mark(state)

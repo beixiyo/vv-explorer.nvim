@@ -59,13 +59,6 @@ T["永久删除期间事件循环推进、图标槽 loading、失败停止与关
     local explorer = require('vv-explorer')
     local store = {}
     explorer.setup({
-      state = {
-        get = function(_, key, default)
-          if store[key] == nil then return default end
-          return store[key]
-        end,
-        set = function(_, key, value) store[key] = value; return true end,
-      },
       persist_open = false,
       cwd = ROOT,
       preview = false,
@@ -75,6 +68,14 @@ T["永久删除期间事件循环推进、图标槽 loading、失败停止与关
       diagnostics = false,
       trash = false,
       global_mappings = false,
+    }, {
+      state = {
+        get = function(_, key, default)
+          if store[key] == nil then return default end
+          return store[key]
+        end,
+        set = function(_, key, value) store[key] = value; return true end,
+      },
     })
     explorer.open()
     local buf = vim.api.nvim_get_current_buf()

@@ -65,7 +65,7 @@ T["真实冲突弹窗完整覆盖目录，过期记录与部分剪切保持共�
       root = { path = destination_root, name = 'destination', is_dir = true },
       buf = explorer_buffer,
       win = vim.api.nvim_get_current_win(),
-      opts = { clipboard = { conflict = 'prompt' } },
+      opts = require('vv-explorer.config').resolve({ clipboard = { conflict = 'prompt' } }),
     }
 
     assert(ClipboardStore.write('copy', { source_root .. '/widget' }))
