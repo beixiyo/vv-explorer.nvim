@@ -63,7 +63,7 @@ CursorMoved（树 buffer）
 1. **有效**：`nvim_buf_is_valid(old)` — 未被其他机制删掉
 2. **未修改**：`not vim.bo[old].modified` — 用户在预览中编辑过就不删（此时 `M._preview` 也已被 `BufModifiedSet` 清掉，不再追踪）
 3. **未被 list**：`not vim.bo[old].buflisted` — listed 说明已升级为固定 buffer 或被第三方插件接管
-4. **不在其他窗口可见**：`not is_visible_elsewhere(old)` — 多窗口场景下，buf 被其他窗口引用则不删；检索范围限定在**同一 tabpage**，不跨 tab
+4. **不在其他窗口可见**：`not is_visible_elsewhere(old)` — 多窗口场景下，buf 被其他窗口引用则不删；删除保护检索**所有 tabpage** 的可见窗口。此处只扩大删除保护，主窗口选择仍限定在树所在的同一 tabpage
 
 任一条件不满足，旧预览就被「遗忘」（`old` 引用丢失），但 buffer 本身继续存活
 

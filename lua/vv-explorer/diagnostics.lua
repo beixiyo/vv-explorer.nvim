@@ -2,6 +2,7 @@
 -- 路径聚合 + 符号选择在 vv-utils.diagnostics
 
 local UDiag = require('vv-utils.diagnostics')
+local Async = require('vv-utils.async')
 
 local M = {}
 
@@ -24,19 +25,30 @@ end
 
 ---@param state table
 function M.attach(state)
+  if state._diagnostics_refresh then state._diagnostics_refresh:dispose() end
   state.diagnostics = state.diagnostics or {}
+
+  local refresh_queue = Async.coalesce({ run = function() refresh(state) end })
+  state._diagnostics_refresh = refresh_queue
+
   local aug = vim.api.nvim_create_augroup('vv-explorer.diagnostics.' .. state.buf, { clear = true })
   vim.api.nvim_create_autocmd('DiagnosticChanged', {
     group = aug,
-    callback = function() vim.schedule(function() refresh(state) end) end,
+    callback = function() refresh_queue:request() end,
   })
-  -- 首次：调度一次（LSP 可能还没 attach，晚一点更稳）
-  vim.schedule(function() refresh(state) end)
+  -- 首次刷新与执行前的诊断事件合并，执行时读取最新诊断
+  refresh_queue:request()
 end
 
 ---@param state table
 function M.detach(state)
-  if not state or not state.buf then return end
+  if not state then return end
+  if state._diagnostics_refresh then
+    state._diagnostics_refresh:dispose()
+    state._diagnostics_refresh = nil
+  end
+
+  if not state.buf then return end
   pcall(vim.api.nvim_del_augroup_by_name, 'vv-explorer.diagnostics.' .. state.buf)
   state.diagnostics = nil
 end

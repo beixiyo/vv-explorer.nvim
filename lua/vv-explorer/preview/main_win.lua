@@ -166,8 +166,9 @@ function M.find_main_win(tree_win, state)
 
   -- binary info 使用 nofile scratch，不能通过 is_editor_win；只复用当前 state 已追踪的
   -- preview window，避免把其它特殊窗口误判为编辑区
-  local preview_win = state and Mount.preview_win[state]
-  local preview_buf = state and Mount.preview[state]
+  local session = state and Mount.session[state]
+  local preview_win = session and session.win
+  local preview_buf = session and session.buf
   if preview_win
       and preview_buf
       and preview_win ~= tree_win

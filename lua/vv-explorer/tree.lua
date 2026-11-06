@@ -124,8 +124,7 @@ function M.flatten(root, opts)
     return true
   end
 
-  local function walk(parent, depth)
-    local children = children_sorted(parent, filter)
+  local function walk(children, depth)
     for _, child in ipairs(children) do
       -- group_empty_dirs：单一 dir 子节点的链式合并
       local chain = { child.name }
@@ -155,13 +154,14 @@ function M.flatten(root, opts)
       }
 
       if tip.is_dir and tip.open then
-        walk(tip, depth + 1)
+        -- 同次 flatten 内复用 has_children / 分组已计算的列表，不跨帧缓存过滤结果
+        walk(last_subs, depth + 1)
       end
     end
   end
 
   M.ensure_scanned(root)
-  walk(root, 0)
+  walk(children_sorted(root, filter), 0)
   return rows
 end
 

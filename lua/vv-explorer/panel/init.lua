@@ -69,7 +69,7 @@ local function on_buf_wiped()
   pcall(Actions.unsubscribe_clipboard, state)
   pcall(Actions.invalidate_filter_index, state)
   pcall(Watch.detach, state)
-  pcall(Preview.detach, state)
+  pcall(Preview.close, state)
   pcall(Git.detach, state)
   pcall(Diagnostics.detach, state)
   state = nil
@@ -84,7 +84,7 @@ local function close_window_only(opts)
   -- 真正关闭才取消在途永久删除；suspend 只是临时让位（如 vv-git 接管侧栏），删除继续、结果写回隐藏 buffer
   if opts.persist_open ~= false then pcall(Actions.cancel_delete, state) end
   remember_width()
-  pcall(Preview.discard_info_preview, state)
+  pcall(Preview.close, state)
   if opts.persist_open ~= false and not is_exiting then
     suspend_generation = suspend_generation + 1
     save_open_intent(false)
@@ -292,6 +292,7 @@ function M.open(opts)
     state.win = win
     state.prev_win = previous_win
     ensure_unique_window()
+    if state.opts.preview then Preview.attach(state) end
 
     state._skip_preview = true
     Actions.subscribe_clipboard(state)

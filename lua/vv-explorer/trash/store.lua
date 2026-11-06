@@ -19,6 +19,7 @@ local uv = vim.uv or vim.loop
 ---@field trashed_at integer
 ---@field size_bytes integer? nil 表示目录大小仍在统计，或统计未完成就退出了
 ---@field basename string
+---@field metadata_valid boolean 原路径与时间有效；仅这些条目参与自动限额
 
 ---@class VVExplorerTrashStore
 ---@field private config VVExplorerTrashConfig
@@ -141,8 +142,11 @@ end
 
 function Store:enforce_max_items()
   if not self.config.max_items then return end
-  local entries = self:list()
+  -- 缺失或损坏恢复信息的 payload 留给用户处理，不占用有效条目的限额
+  -- 资格来自磁盘 metadata，重建 Store 后也不能把孤儿当作最旧条目删掉
+  local entries = vim.tbl_filter(function(entry) return entry.metadata_valid end, self:list())
   if #entries <= self.config.max_items then return end
+
   for index = self.config.max_items + 1, #entries do
     self:cancel_size_scan(entries[index].trash_path)
     pcall(Fs.delete, entries[index].trash_path)
@@ -172,6 +176,7 @@ function Store:trash(paths)
     local stat = uv.fs_lstat(path)
     local is_dir = stat and stat.type == 'directory'
     local ok, error_message = pcall(Fs.rename, path, destination)
+
     if not ok then
       failed[#failed + 1] = tostring(error_message)
     else
@@ -180,9 +185,14 @@ function Store:trash(paths)
         trashed_at = os.time(),
         size_bytes = (stat and not is_dir) and stat.size or nil,
       }
-      local meta_ok = pcall(Fs.write_all, destination .. '.meta.json', vim.json.encode(metadata))
-      if meta_ok and is_dir then self:scan_entry_size(destination, metadata) end
-      trashed[#trashed + 1] = path
+      local meta_ok, meta_error = pcall(Fs.write_all, destination .. '.meta.json', vim.json.encode(metadata))
+      if meta_ok then
+        if is_dir then self:scan_entry_size(destination, metadata) end
+        trashed[#trashed + 1] = path
+      else
+        failed[#failed + 1] = ('Moved to trash, but recovery metadata write failed: %s\nPayload retained at: %s\nManual recovery required: %s')
+          :format(path, destination, tostring(meta_error))
+      end
     end
   end
 
@@ -190,6 +200,21 @@ function Store:trash(paths)
     vim.schedule(function() self:enforce_max_items() end)
   end
   return { trashed = trashed, failed = failed }
+end
+
+local function is_valid_original_path(path)
+  if type(path) ~= 'string' or path:find('\0', 1, true) then return false end
+  -- 只检查原文；normalize 会展开 ~ / 环境变量，不能据此授予自动删除资格。
+  -- 双分隔符 UNC 必须同时有 server 和 share；三个正斜杠仍按 POSIX 根处理。
+  if path:sub(1, 2) == '\\\\' or (path:sub(1, 2) == '//' and path:sub(3, 3) ~= '/') then
+    return path:match('^[/\\][/\\][^/\\]+[/\\][^/\\]+') ~= nil
+  end
+
+  return path:sub(1, 1) == '/' or path:match('^%a:[/\\]') ~= nil
+end
+
+local function is_nonnegative_integer(value)
+  return type(value) == 'number' and value >= 0 and value % 1 == 0
 end
 
 ---@return VVExplorerTrashEntry[]
@@ -207,19 +232,24 @@ function Store:list()
     local meta_path = trash_path .. '.meta.json'
     local metadata = {}
     local read_ok, raw = pcall(Fs.read_all, meta_path)
+
     if read_ok and raw and raw ~= '' then
       local decode_ok, parsed = pcall(vim.json.decode, raw)
-      if decode_ok then metadata = parsed end
+      if decode_ok and type(parsed) == 'table' then metadata = parsed end
     end
+
+    local path_valid = is_valid_original_path(metadata.original_path)
+    local time_valid = is_nonnegative_integer(metadata.trashed_at)
 
     entries[#entries + 1] = {
       trash_name = name,
       trash_path = trash_path,
       meta_path = meta_path,
-      original_path = metadata.original_path or '(unknown)',
-      trashed_at = metadata.trashed_at or 0,
-      size_bytes = metadata.size_bytes,
-      basename = metadata.original_path and vim.fs.basename(metadata.original_path) or name,
+      original_path = path_valid and metadata.original_path or '(unknown)',
+      trashed_at = time_valid and metadata.trashed_at or 0,
+      size_bytes = is_nonnegative_integer(metadata.size_bytes) and metadata.size_bytes or nil,
+      basename = path_valid and vim.fs.basename(metadata.original_path) or name,
+      metadata_valid = path_valid and time_valid,
     }
     ::continue::
   end

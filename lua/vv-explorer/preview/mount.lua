@@ -5,8 +5,6 @@
 --
 -- vv-bufferline 是可选依赖，全部交互经本模块的适配函数，缺失时退回 buflisted
 
-local InfoBuf = require('vv-explorer.preview.info_buf')
-
 local M = {}
 
 -- state -> bufnr (weak key，state gc 后自动清理)
@@ -16,29 +14,39 @@ M.preview = setmetatable({}, { __mode = 'k' })
 -- 让 vv-bufferline 按窗口跳过追踪，不能再靠全局 buflisted 表达 preview/fixed
 M.preview_win = setmetatable({}, { __mode = 'k' })
 
--- state -> bufnr。预览链开始前主窗显示的真实 buffer，用于预览链整体撤销时原样恢复
--- （而不是回退到空白 buffer）。链内后续替换（如目录 A 换目录 B）不应覆盖它
-M.restore_buf = setmetatable({}, { __mode = 'k' })
+-- 会话恢复独立于可删除动态 buffer 槽：悬停已固定文件也必须记住原窗口与视图。
+---@class VVExplorerPreviewSession
+---@field win integer
+---@field tab integer
+---@field buf integer 当前仍由本会话挂载的 buffer（含已固定文件）
+---@field restore_buf integer
+---@field view table
+---@type table<table, VVExplorerPreviewSession>
+M.session = setmetatable({}, { __mode = 'k' })
 
--- 预览追踪是「buf + 所属窗口 + 恢复目标」一组，置空必须成组，避免只清一半留下野引用
 ---@param state table
 function M.reset(state)
   M.preview[state] = nil
   M.preview_win[state] = nil
-  M.restore_buf[state] = nil
+  M.session[state] = nil
 end
 
--- 同样限定在树的 tabpage 内（跨 tab 的同 buf 显示不影响本 tab 的 preview 清理决策）
+---@param session VVExplorerPreviewSession?
+---@return boolean
+function M.owns_window(session)
+  return session ~= nil
+    and vim.api.nvim_win_is_valid(session.win)
+    and vim.api.nvim_win_get_tabpage(session.win) == session.tab
+    and vim.api.nvim_win_get_buf(session.win) == session.buf
+end
+
+-- 删除 buffer 会影响所有 tab；任何窗口仍显示它都必须保留。
 ---@param buf integer
----@param tree_win integer
+---@param tree_win integer?
 ---@return boolean
 local function is_visible_elsewhere(buf, tree_win)
-  if not vim.api.nvim_win_is_valid(tree_win) then return false end
-  local tab = vim.api.nvim_win_get_tabpage(tree_win)
-  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
-    if w ~= tree_win and vim.api.nvim_win_get_buf(w) == buf then
-      return true
-    end
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    if win ~= tree_win and vim.api.nvim_win_get_buf(win) == buf then return true end
   end
   return false
 end
@@ -99,12 +107,16 @@ function M.mount(state, main, target, opts)
   local old = M.preview[state]
   local old_win = M.preview_win[state]
 
-  -- 「是否链内替换」只能看 cur_buf 本身是不是上一轮的预览产物，不能看 M.preview[state]
-  -- 是否为 nil：主窗被 :e / :bd 等预览系统之外的操作换过之后追踪仍会残留，此时
-  -- old 非 nil 但窗里已经是用户的真实内容，必须刷新恢复目标
-  local cur_is_preview = opts.cur_buf == old
-    or (vim.api.nvim_buf_is_valid(opts.cur_buf) and InfoBuf.is_info(opts.cur_buf))
-  if not cur_is_preview then M.restore_buf[state] = opts.cur_buf end
+  local session = M.session[state]
+  if not M.owns_window(session) or session.win ~= main or vim.bo[opts.cur_buf].modified then
+    session = {
+      win = main,
+      tab = vim.api.nvim_win_get_tabpage(main),
+      buf = opts.cur_buf,
+      restore_buf = opts.cur_buf,
+      view = vim.api.nvim_win_call(main, vim.fn.winsaveview),
+    }
+  end
 
   if old and (old ~= target or opts.is_fixed) then
     M.clear_bufferline(old_win, old, false)
@@ -130,9 +142,15 @@ function M.mount(state, main, target, opts)
     return false
   end
 
-  -- 固定 buf 不追踪（不会被预览系统删除），但仍清理旧预览引用
-  M.preview[state] = opts.is_fixed and nil or target
-  M.preview_win[state] = opts.is_fixed and nil or main
+  session.buf = target
+  M.session[state] = session
+
+  -- 固定 buf 不放入可删除槽，但仍属于未确认预览会话
+  if opts.is_fixed then
+    M.preview[state], M.preview_win[state] = nil, nil
+  else
+    M.preview[state], M.preview_win[state] = target, main
+  end
 
   if opts.after_mount then opts.after_mount() end
 
@@ -141,7 +159,7 @@ function M.mount(state, main, target, opts)
   require('vv-utils.bufdelete').wipe_if_throwaway(opts.cur_buf)
 
   -- 双重保险：即使 bufferline 在 nvim_win_set_buf 期间把 old 重新 list 了，也不删
-  if old and old ~= target
+  if old and old ~= target and old ~= session.restore_buf
      and vim.api.nvim_buf_is_valid(old)
      and not vim.bo[old].modified
      and not vim.bo[old].buflisted

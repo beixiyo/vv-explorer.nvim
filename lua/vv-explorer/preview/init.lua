@@ -123,66 +123,80 @@ end
 -- 丢弃当前预览：不升级、不复原。用于「没有主窗 / 在别处（分屏）打开」的场景
 ---@param state table
 function M.discard(state)
+  if M._cancel[state] then M._cancel[state]() end
   Dir.cancel_scan(state)
   Mount.drop(state, Mount.preview[state], Mount.preview_win[state])
   Mount.reset(state)
 end
 
--- 属性页预览（目录详情 / 二进制文件属性）挂在真实编辑窗口里，explorer 窗口关闭后
--- 必须随之关闭：否则主窗会永久停在一张过期的属性页上，且在途的递归扫描不会被取消
--- 只处理属性页 scratch，普通文件的动态预览是用户内容，一律不动
---
--- 不能走 M.discard/Mount.drop：那条路径的 is_visible_elsewhere 检查假定 buf 已经
--- 被换下主窗（换新预览时才调用），这里 buf 恰恰还挂在主窗里，检查永远为真，删除
--- 会被跳过。info buffer 是 bufhidden='wipe'，只要先把主窗切走，它就会被自动 wipe
+-- 撤销未确认的会话，只恢复仍由自己掌控的原窗口；外部 edit / 已修改内容不抢回。
+---@param state table
+function M.restore(state)
+  local session = Mount.session[state]
+  local dynamic, dynamic_win = Mount.preview[state], Mount.preview_win[state]
+  Dir.cancel_scan(state)
+  if M._cancel[state] then M._cancel[state]() end
+  Mount.reset(state)
+
+  local function restore_window()
+    if not Mount.owns_window(session) then return end
+    local win, buf, restore_buf = session.win, session.buf, session.restore_buf
+    if vim.bo[buf].modified then
+      vim.bo[buf].buflisted = true
+      Mount.clear_bufferline(win, buf, true)
+      return
+    end
+
+    -- 四级兜底，命中即止：
+    --   ① 预览链开始前主窗真正显示的 buffer（用户手头正开着的文件）
+    --   ② state.opts.restore_main_win 自定义策略
+    --   ③ vv-dashboard（可选依赖，装了才用）
+    --   ④ 空白 buffer：原 buffer 失效时也撤下未确认预览
+    if restore_buf and vim.api.nvim_buf_is_valid(restore_buf) then
+      if pcall(vim.api.nvim_win_set_buf, win, restore_buf) then
+        pcall(vim.api.nvim_win_call, win, function() vim.fn.winrestview(session.view) end)
+        return
+      end
+    end
+
+    -- 二、三级都在 win 的窗口与 tabpage 上下文中执行：restore_main_win 和 vv-dashboard
+    -- 都是「在当前窗口打开」的语义，不切上下文就会把内容推到用户当前所在的另一个 tab
+    local restore = state.opts.restore_main_win
+    pcall(vim.api.nvim_win_call, win, function()
+      -- ② 用户自定义策略优先，它比内置适配更清楚该显示什么；报错也不能中断后续兜底
+      if restore then
+        pcall(restore, win)
+        if vim.api.nvim_win_get_buf(win) ~= buf then return end
+      end
+
+      -- ③ 内置可选适配：装了 vv-dashboard 就交还给它，比空白 buffer 更像「回到起点」
+      MainWin.restore_with_dashboard(win)
+    end)
+
+    -- ④ 回调未接管时沿用空白兜底，不保留未确认预览
+    if vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_buf(win) == buf then
+      MainWin.replace_with_blank(win)
+    end
+  end
+  restore_window()
+  -- clear_preview 会同步刷新 bufferline；必须先换走悬停内容，否则已 listed 的
+  -- 跨分屏预览会在 preview 标记撤销后被当成当前固定标签纳入原窗口。
+  Mount.drop(state, dynamic, dynamic_win)
+end
+
+-- 保留属性页专用入口；面板关闭使用完整的会话结算。
 ---@param state table
 function M.discard_info_preview(state)
   local buf = Mount.preview[state]
-  if not buf then return end
-
-  -- 属性页可能已被主窗里的外部 :edit 通过 bufhidden=wipe 回收。此时身份标记也随
-  -- buffer 消失，不能再用 InfoBuf.is_info 判断，但失效的动态预览已不可能保留，
-  -- 仍须取消目录扫描并清空追踪，避免关闭面板后留下后台任务与野引用
-  local valid = vim.api.nvim_buf_is_valid(buf)
-  if valid and not InfoBuf.is_info(buf) then return end
-
-  -- 取消扫描、清 bufferline 预览态、重置单槽必须成组执行，有效与失效两种属性页都一样
-  local win = Mount.preview_win[state]
-  local restore_buf = Mount.restore_buf[state]
-  Dir.cancel_scan(state)
-  Mount.clear_bufferline(win, buf, false)
-  Mount.reset(state)
-
-  if not valid then return end
-  if not (win and vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_buf(win) == buf) then return end
-
-  -- 四级兜底，命中即止：
-  --   ① 预览链开始前主窗真正显示的 buffer（用户手头正开着的文件）
-  --   ② state.opts.restore_main_win 自定义策略
-  --   ③ vv-dashboard（可选依赖，装了才用）
-  --   ④ 空白 buffer——保证任何情况下都不把过期属性页留在窗口里
-  if restore_buf and restore_buf ~= buf and vim.api.nvim_buf_is_valid(restore_buf) then
-    if pcall(vim.api.nvim_win_set_buf, win, restore_buf) then return end
+  if buf and (not vim.api.nvim_buf_is_valid(buf) or InfoBuf.is_info(buf)) then
+    M.restore(state)
   end
+end
 
-  -- 二、三级都在 win 的窗口与 tabpage 上下文中执行：restore_main_win 和 vv-dashboard
-  -- 都是「在当前窗口打开」的语义，不切上下文就会把内容推到用户当前所在的另一个 tab
-  local restore = state.opts.restore_main_win
-  pcall(vim.api.nvim_win_call, win, function()
-    -- ② 用户自定义策略优先，它比内置适配更清楚该显示什么；报错也不能中断后续兜底
-    if restore then
-      pcall(restore, win)
-      if vim.api.nvim_win_get_buf(win) ~= buf then return end
-    end
-
-    -- ③ 内置可选适配：装了 vv-dashboard 就交还给它，比空白 buffer 更像「回到起点」
-    MainWin.restore_with_dashboard(win)
-  end)
-
-  -- ④ 不变量：无论前面哪一级成功与否，绝不把过期属性页留在窗口里
-  if vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_buf(win) == buf then
-    MainWin.replace_with_blank(win)
-  end
+---@param state table
+function M.close(state)
+  M.restore(state)
+  M.detach(state)
 end
 
 -- 结算一次「在 win 里显式打开文件」：win 当前显示的 buffer 即提交目标
@@ -192,6 +206,7 @@ end
 ---@param state table
 ---@param win integer
 function M.commit(state, win)
+  if M._cancel[state] then M._cancel[state]() end
   Dir.cancel_scan(state)
 
   if not vim.api.nvim_win_is_valid(win) then
@@ -238,7 +253,9 @@ end
 ---@param buf integer
 local function promote_on_modify(state, buf)
   vim.bo[buf].buflisted = true
-  Mount.clear_bufferline(Mount.preview_win[state], buf, true)
+  local session = Mount.session[state]
+  Mount.clear_bufferline(session and session.win or Mount.preview_win[state], buf, true)
+  if M._cancel[state] then M._cancel[state]() end
   Mount.reset(state)
 end
 
@@ -246,8 +263,9 @@ end
 function M.attach(state)
   local aug = vim.api.nvim_create_augroup('vv-explorer.preview.' .. state.buf, { clear = true })
 
+  local cancel_pending
   local function do_preview()
-    if state._skip_preview then return end
+    if M._cancel[state] ~= cancel_pending or state._skip_preview then return end
     if vim.api.nvim_get_current_win() ~= state.win then return end
     local node = require('vv-explorer.actions').node_under_cursor(state)
     if not node then return end
@@ -259,13 +277,35 @@ function M.attach(state)
   end
 
   local debounce_ms = state.opts.preview_debounce_ms
-  local callback
-  if debounce_ms > 0 then
-    local cancel
-    callback, cancel = require('vv-utils.timer').debounce(do_preview, debounce_ms)
-    M._cancel[state] = cancel
-  else
-    callback = do_preview
+  local last_move_ms, debounced, cancel_timer
+  local sequence = 0
+  cancel_pending = function()
+    sequence = sequence + 1
+    last_move_ms = nil
+    if cancel_timer then cancel_timer() end
+    debounced, cancel_timer = nil, nil
+  end
+  M._cancel[state] = cancel_pending
+
+  local function callback()
+    if M._cancel[state] ~= cancel_pending or state._skip_preview then return end
+    if vim.api.nvim_get_current_win() ~= state.win then return end
+    local now = vim.uv.hrtime() / 1e6
+    local idle = last_move_ms == nil or now - last_move_ms > debounce_ms
+    last_move_ms = now
+    sequence = sequence + 1
+    -- 与 vv-git 相同：普通单步立即，快速连续移动才尾沿防抖。
+    -- 序号同时拦住已从 uv timer 排进 schedule 队列的旧回调。
+    if debounce_ms > 0 and not idle then
+      if not debounced then
+        debounced, cancel_timer = require('vv-utils.timer').debounce(function(request)
+          if request == sequence then do_preview() end
+        end, debounce_ms)
+      end
+      debounced(sequence)
+    else
+      do_preview()
+    end
   end
 
   vim.api.nvim_create_autocmd('CursorMoved', {
@@ -282,7 +322,7 @@ function M.attach(state)
     vim.api.nvim_create_autocmd('BufModifiedSet', {
       group = aug,
       callback = function(args)
-        if Mount.preview[state] == args.buf then
+        if Mount.session[state] and Mount.session[state].buf == args.buf then
           local ok, modified = pcall(function() return vim.bo[args.buf].modified end)
           if ok and modified then promote_on_modify(state, args.buf) end
         end
@@ -296,7 +336,7 @@ function M.attach(state)
         -- OptionSet 的 args.buf 对 buffer-local 选项（如 modified）指向实际被改变的 buffer，
         -- 相当于 Vimscript 的 expand('<abuf>')，比 nvim_get_current_buf() 更准确
         local buf = (args.buf and args.buf > 0) and args.buf or vim.api.nvim_get_current_buf()
-        if Mount.preview[state] == buf and vim.bo[buf].modified then
+        if Mount.session[state] and Mount.session[state].buf == buf and vim.bo[buf].modified then
           promote_on_modify(state, buf)
         end
       end,
