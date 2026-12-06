@@ -72,11 +72,20 @@ function M.attach(Actions, H, context)
 
   ---@param state table
   ---@param keys string[]
-  local function cleanup_deleted_bufs(state, keys)
+  ---@param preview_keys? string[]
+  local function cleanup_deleted_bufs(state, keys, preview_keys)
     local deleted_paths = {}
-    for _, path in ipairs(keys) do deleted_paths[path] = true end
+    local preview_paths = {}
 
-    Preview.clear_if_deleted(state, deleted_paths)
+    for _, path in ipairs(keys) do
+      deleted_paths[path] = true
+      preview_paths[path] = true
+    end
+    for _, path in ipairs(preview_keys or {}) do
+      preview_paths[path] = true
+    end
+
+    Preview.clear_if_deleted(state, preview_paths)
     for _, buf in ipairs(vim.api.nvim_list_bufs()) do
       if vim.api.nvim_buf_is_valid(buf) then
         local raw = vim.api.nvim_buf_get_name(buf)
@@ -202,8 +211,12 @@ function M.attach(Actions, H, context)
       if reject_busy() then return end
 
       local resolved = {}
+      local lexical = {}
       for _, snapshot in ipairs(snapshots) do
         resolved[snapshot.path] = Fs.realpath(snapshot.path):gsub('/+$', '')
+        -- 软链接被删后，预览属性页记录的原始路径在 Fs.realpath 下只会解析到父目录 + 链接名，
+        -- 与删前解析出的目标路径不同；同时记录链接自身的父解析路径，确保属性页能被撤下
+        lexical[snapshot.path] = Paths.operation_path(snapshot.path):gsub('/+$', '')
       end
 
       ---@param deleted string[]
@@ -218,8 +231,13 @@ function M.attach(Actions, H, context)
 
         if #deleted > 0 then
           local keys = {}
-          for _, path in ipairs(deleted) do keys[#keys + 1] = resolved[path] end
-          cleanup_deleted_bufs(state, keys)
+          local preview_keys = {}
+
+          for _, path in ipairs(deleted) do
+            keys[#keys + 1] = resolved[path]
+            preview_keys[#preview_keys + 1] = lexical[path]
+          end
+          cleanup_deleted_bufs(state, keys, preview_keys)
         end
         context.after_fs_change(state)
       end

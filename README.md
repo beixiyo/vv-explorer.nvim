@@ -74,6 +74,7 @@ opts = {
   persist_open = false,        -- Set true to restore the previous open/closed state on the next Neovim session
   hidden = false,              -- Show dotfiles (toggle with '.')
   group_empty_dirs = true,     -- Merge single-child directory chains
+  symlink_target = 'direct',   -- Tree symlink suffix: 'direct' (1 hop) | 'resolved' (final target) | false
   preview = true,              -- Automatically preview without opening
   watch = true,                -- Auto-refresh with libuv fs_event
   select_move_down = true,     -- Move down one row after Tab selection
@@ -413,6 +414,8 @@ All highlight groups are registered with `default = true` and re-applied after `
 | `VVExplorerMatch` | Fuzzy-matched characters while filtering | `Search` |
 | `VVExplorerChainSelected` | Level selected with `<C-l>` / `<C-h>` in a grouped empty-directory chain | `CurSearch` |
 | `VVExplorerDropTarget` | Background of the drop-target directory row while dragging | `PmenuSel` |
+| `VVExplorerSymlink` | Trailing `→ target` hint for valid symlinks in the tree | `Comment` |
+| `VVExplorerSymlinkBroken` | Icon, name, and target hint for broken/cyclic symlinks | `DiagnosticError` |
 
 ## License
 

@@ -76,6 +76,8 @@ local function register_highlights()
     VVExplorerSelected = { link = 'Visual' },
     VVExplorerDropTarget = { link = 'PmenuSel' },
     VVExplorerDim = { link = 'Comment' },
+    VVExplorerSymlink = { link = 'Comment' },
+    VVExplorerSymlinkBroken = { link = 'DiagnosticError' },
     VVExplorerMatch = { link = 'Search' },
     VVExplorerChainSelected = { link = 'CurSearch' },
     VVExplorerFilterModeFuzzy = { fg = '#7dcfff', bold = true },

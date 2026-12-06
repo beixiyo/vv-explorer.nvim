@@ -54,9 +54,8 @@ function M.scan_size(callback)
   if active_store then return active_store:scan_size(callback) end
 end
 
----@param state table?
-function M.open_panel(state)
-  Panel.open(get_store(), state)
+function M.open_panel()
+  Panel.open(get_store())
 end
 
 return M

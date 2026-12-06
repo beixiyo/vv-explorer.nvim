@@ -6,6 +6,9 @@ local Icons = require('vv-explorer.icons')
 local Filter = require('vv-explorer.filter')
 local Git = require('vv-explorer.git')
 local Diagnostics = require('vv-explorer.diagnostics')
+local Fs = require('vv-utils.fs')
+
+local uv = vim.uv or vim.loop
 
 local M = {}
 local ns = vim.api.nvim_create_namespace('vv-explorer')
@@ -56,7 +59,42 @@ local function pad_to_cols(s, cols)
   return s .. string.rep(' ', cols - w), cols
 end
 
----@param opts {depth:integer, is_dir:boolean, is_open:boolean, has_children:boolean, display_name:string, path:string, match_positions?:integer[], basename_byte_offset?:integer, dim?:boolean, clipboard?:'cut'|'copy', git_symbol?:{glyph:string,hl:string}, diag_symbol?:{glyph:string,hl:string}}
+local function format_link_target(target)
+  local home = uv.os_homedir()
+  if home and home ~= '' then
+    home = vim.fs.normalize(home):gsub('/+$', '')
+    local normalized = vim.fs.normalize(target)
+    if normalized == home then return '~' end
+    if normalized:sub(1, #home + 1) == home .. '/' then
+      return '~' .. normalized:sub(#home + 1)
+    end
+  end
+  return target
+end
+
+---@param path string
+---@param mode 'direct'|'resolved'|false
+---@param link_target? string
+---@param is_broken? boolean
+---@param is_loop? boolean
+---@return string?
+local function resolve_symlink_display(path, mode, link_target, is_broken, is_loop)
+  if mode == false then return nil end
+  if mode == 'resolved' then
+    if is_loop then
+      local raw = link_target and format_link_target(link_target) or '?'
+      return raw .. ' (loop)'
+    end
+
+    local resolved = (not is_broken and uv.fs_realpath(path)) or Fs.realpath(path)
+    if resolved and resolved ~= '' then
+      return format_link_target(resolved)
+    end
+  end
+  return link_target and format_link_target(link_target) or '?'
+end
+
+---@param opts {depth:integer, is_dir:boolean, is_open:boolean, has_children:boolean, display_name:string, path:string, link_display?:string, is_broken?:boolean, match_positions?:integer[], basename_byte_offset?:integer, dim?:boolean, clipboard?:'cut'|'copy', git_symbol?:{glyph:string,hl:string}, diag_symbol?:{glyph:string,hl:string}}
 ---@return string line, table[] extmarks, integer name_col, integer icon_col  extmarks 不含 lnum，调用方负责 row 赋值；name_col / icon_col 为 name / 图标槽起始字节偏移
 local function build_row_visual(opts)
   local prefix = string.rep(INDENT_STEP, opts.depth)
@@ -79,10 +117,13 @@ local function build_row_visual(opts)
   local name = opts.display_name
   local line = prefix .. arrow_block .. icon_block .. name
 
-  -- dim：dotfile / gitignored → 整行（icon + name）走 VVExplorerDim
+  -- dim：dotfile / gitignored → 整行（icon + name）走 VVExplorerDim；失效软链接优先用错误色提示
   local name_hl = opts.is_dir and 'VVExplorerDir' or 'VVExplorerFile'
   local icon_hl = ihl or 'VVExplorerFile'
-  if opts.dim then
+  if opts.is_broken then
+    name_hl = 'VVExplorerSymlinkBroken'
+    icon_hl = 'VVExplorerSymlinkBroken'
+  elseif opts.dim then
     name_hl = 'VVExplorerDim'
     icon_hl = 'VVExplorerDim'
   end
@@ -112,9 +153,9 @@ local function build_row_visual(opts)
     opts = { end_col = col + #name, hl_group = name_hl },
   }
 
-  -- 行尾符号：剪贴板标记 + git 状态 + 诊断（inline virt_text，不占真实列）
+  -- 行尾符号：剪贴板 + git + 诊断在前（窄侧栏下不被长软链接目标挤出视口），软链接指向在后
   local chunks
-  if opts.clipboard or opts.git_symbol or opts.diag_symbol then
+  if opts.clipboard or opts.git_symbol or opts.diag_symbol or opts.link_display then
     chunks = {}
     if opts.clipboard then
       local icon = opts.clipboard == 'cut' and CB_CUT or CB_COPY
@@ -128,6 +169,10 @@ local function build_row_visual(opts)
     if opts.diag_symbol then
       chunks[#chunks + 1] = { ' ', nil }
       chunks[#chunks + 1] = { opts.diag_symbol.glyph, opts.diag_symbol.hl }
+    end
+    if opts.link_display then
+      local link_hl = opts.is_broken and 'VVExplorerSymlinkBroken' or 'VVExplorerSymlink'
+      chunks[#chunks + 1] = { ' → ' .. opts.link_display, link_hl }
     end
   end
   if chunks then
@@ -217,11 +262,16 @@ function M.render(state)
   local git = state.git
   local diag = state.diagnostics
   local renaming = state._lsp_renaming
+  local symlink_mode = state.opts.symlink_target
+
   for _, row in ipairs(rows) do
     local node = row.node
     local is_renaming = renaming and renaming[node.path]
     local git_sym = (not is_renaming) and git and git.status_map and Git.symbol_for(git.status_map[node.path])
     local diag_sym = (not is_renaming) and diag and Diagnostics.symbol_for(diag[node.path])
+    local link_display = node.is_symlink
+      and resolve_symlink_display(node.path, symlink_mode, node.link_target, node.is_broken, node.is_loop)
+      or nil
     local line, ems, name_col, icon_col = build_row_visual({
       depth = row.depth,
       is_dir = node.is_dir,
@@ -229,6 +279,8 @@ function M.render(state)
       has_children = row.has_children,
       display_name = row.display_name,
       path = node.path,
+      link_display = link_display,
+      is_broken = node.is_broken,
       dim = is_dim(state, node.path, node.hidden),
       clipboard = cb_set[node.path] and cb_mode or nil,
       git_symbol = git_sym or nil,
@@ -371,11 +423,12 @@ function M.render_filter(state)
 
   local list = {}
   local path_parts = {}
-  for p in pairs(visible) do 
-    list[#list + 1] = p 
+  for p in pairs(visible) do
+    list[#list + 1] = p
     local rel = p:sub(#cwd + 2)
     local parts = {}
     local current = cwd
+
     for part in rel:gmatch('[^/]+') do
       current = current .. '/' .. part
       parts[#parts + 1] = { name = part, path = current }
@@ -386,9 +439,11 @@ function M.render_filter(state)
   table.sort(list, function(a, b)
     local pa = path_parts[a]
     local pb = path_parts[b]
+
     for i = 1, math.min(#pa, #pb) do
       local ca = pa[i]
       local cb = pb[i]
+
       if ca.name ~= cb.name then
         local rankA = path_rank[ca.path] or 999999
         local rankB = path_rank[cb.path] or 999999
@@ -412,15 +467,27 @@ function M.render_filter(state)
   state.filter.display_count = #matched_abs
 
   local cb_set, cb_mode = clipboard_set(state)
+  local symlink_mode = state.opts.symlink_target
 
   for _, path in ipairs(list) do
     local rel = path:sub(#cwd + 2)
     local depth = 0
     for _ in rel:gmatch('/') do depth = depth + 1 end
+
     local name = vim.fs.basename(path)
-    
+    local lstat = uv.fs_lstat(path)
+    local is_symlink = lstat ~= nil and lstat.type == 'link'
+    local link_target = is_symlink and uv.fs_readlink(path) or nil
+    local target_stat, _, stat_err_name
+
+    if is_symlink then target_stat, _, stat_err_name = uv.fs_stat(path) end
+    local is_broken = is_symlink and target_stat == nil
+    local is_loop = is_broken and stat_err_name == 'ELOOP'
+
     local is_dir
-    if visible_is_dir_map[path] then
+    if is_symlink then
+      is_dir = target_stat ~= nil and target_stat.type == 'directory'
+    elseif visible_is_dir_map[path] then
       is_dir = true
     elseif f.is_dir_map and f.is_dir_map[path] ~= nil then
       is_dir = f.is_dir_map[path]
@@ -433,6 +500,9 @@ function M.render_filter(state)
     local is_renaming = state._lsp_renaming and state._lsp_renaming[path]
     local git_sym = (not is_renaming) and git and git.status_map and Git.symbol_for(git.status_map[path])
     local diag_sym = (not is_renaming) and diag and Diagnostics.symbol_for(diag[path])
+    local link_display = is_symlink
+      and resolve_symlink_display(path, symlink_mode, link_target, is_broken, is_loop)
+      or nil
     local line, ems, name_col, icon_col = build_row_visual({
       depth = depth,
       is_dir = is_dir,
@@ -440,6 +510,8 @@ function M.render_filter(state)
       has_children = is_dir,
       display_name = name,
       path = path,
+      link_display = link_display,
+      is_broken = is_broken,
       match_positions = positions_by_path[path],
       basename_byte_offset = #rel - #name,
       dim = is_dim(state, path, name:sub(1, 1) == '.'),
@@ -459,7 +531,8 @@ function M.render_filter(state)
     pseudo_rows[#pseudo_rows + 1] = {
       node = {
         path = path, name = name, is_dir = is_dir,
-        open = false, parent = nil, type = is_dir and 'directory' or 'file',
+        is_symlink = is_symlink, link_target = link_target, is_broken = is_broken, is_loop = is_loop,
+        open = false, parent = nil, type = is_symlink and 'link' or (is_dir and 'directory' or 'file'),
       },
       depth = depth,
       display_name = name,

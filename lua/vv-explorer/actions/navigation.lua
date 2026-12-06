@@ -58,7 +58,7 @@ function L.attach(M, H)
     Render.render(state)
   end
 
-  local function focus_binary_info(state, node)
+  local function focus_file_info(state, node)
     Preview.preview_file(state, node.path)
     local main = MainWin.find_main_win(state.win, state)
     if main and vim.api.nvim_win_is_valid(main) then
@@ -67,15 +67,17 @@ function L.attach(M, H)
   end
 
   local function open_file(state, node)
-    if H.is_binary(node.path, state.opts) then
-      return focus_binary_info(state, node)
+    if H.is_binary(node.path, state.opts) or H.is_broken_symlink(node.path) then
+      return focus_file_info(state, node)
     end
     local main = MainWin.find_main_win(state.win, state)
+
     if not main then
       Preview.discard(state)
       H.open_in_explorer_split(state, 'rightbelow vsplit', node.path)
       return
     end
+
     vim.api.nvim_set_current_win(main)
     local prev_buf = MainWin.prepare_main_win(main)
     local cur = vim.api.nvim_buf_get_name(0)
@@ -146,12 +148,14 @@ function L.attach(M, H)
   local function open_in(state, cmd)
     local node = H.node_under_cursor(state)
     if not node or node.is_dir then return end
-    if H.is_binary(node.path, state.opts) then
-      return focus_binary_info(state, node)
+    if H.is_binary(node.path, state.opts) or H.is_broken_symlink(node.path) then
+      return focus_file_info(state, node)
     end
+
     -- 在分屏（新窗口）打开 → 丢弃 main 里的悬停预览，不顺手 promote 旧预览
     local main = MainWin.find_main_win(state.win, state)
     Preview.discard(state)
+
     if main and vim.api.nvim_win_is_valid(main) then
       vim.api.nvim_set_current_win(main)
       MainWin.prepare_main_win(main)
@@ -394,7 +398,7 @@ function L.attach(M, H)
     if node and node.is_dir then Preview.scan_dir(state, node.path) end
   end
 
-  function M.trash_panel(state) Trash.open_panel(state) end
+  function M.trash_panel() Trash.open_panel() end
 end
 
 return L

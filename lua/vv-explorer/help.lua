@@ -1,4 +1,4 @@
--- ? 键浮窗：委托给 vv-utils.help_panel
+-- g? 键浮窗：委托给 vv-utils.help_panel
 -- action 分类/图标、title 等 vv-explorer 特有的数据在这里维护
 -- filter prompt 的快捷键通过 extra_rows 注入（它们绑在浮窗 buf 上，不在 source_buf 的 keymap 里）
 

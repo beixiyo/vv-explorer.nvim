@@ -6,6 +6,7 @@
 -- 选取顺序：当前 state 已追踪的预览窗 → 最近聚焦过的编辑窗 → 本 tab 内第一个
 -- 真实编辑窗 → 可被替换的占位窗（dashboard / 空 [No Name]）
 
+local InfoBuf = require('vv-explorer.preview.info_buf')
 local Mount = require('vv-explorer.preview.mount')
 local Window = require('vv-explorer.window')
 
@@ -51,7 +52,9 @@ local function is_replaceable_main_win(win)
   local buf = vim.api.nvim_win_get_buf(win)
   local ft = vim.bo[buf].filetype
 
+  -- 脱离会话的属性页同样可替换：它是一次性 scratch，留着只会让预览永远找不到主窗
   return ft == 'dashboard' or ft == 'alpha' or ft == 'ministarter' or is_empty_normal_buf(buf)
+    or InfoBuf.is_info(buf)
 end
 
 -- 本 tab 内除了 explorer 树窗与浮窗之外，win 是唯一的普通窗口

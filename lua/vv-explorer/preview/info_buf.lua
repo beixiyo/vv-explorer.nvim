@@ -4,7 +4,7 @@
 -- buffer 的资源形态与只读约束
 
 local FileHighlight = require('vv-utils.fs.file_info_highlight')
-local FileRender = require('vv-utils.fs.file_render')
+local FileFormat = require('vv-utils.fs.file_format')
 
 local M = {}
 local namespace = vim.api.nvim_create_namespace('vv-explorer.info-hint')
@@ -53,10 +53,24 @@ end
 ---@return integer
 function M.create_binary(info, display_path, abs)
   local buf = M.create()
-  M.write(buf, FileRender.lines(info, { display_path = display_path }))
+  M.write(buf, FileFormat.lines(info, { display_path = display_path }))
 
   vim.b[buf].vv_explorer_binary_info = true
   vim.b[buf].vv_explorer_binary_path = abs
+
+  return buf
+end
+
+---@param info VVFsFileInfo
+---@param display_path string
+---@param abs string
+---@return integer
+function M.create_symlink(info, display_path, abs)
+  local buf = M.create()
+  M.write(buf, FileFormat.lines(info, { display_path = display_path }))
+
+  vim.b[buf].vv_explorer_symlink_info = true
+  vim.b[buf].vv_explorer_symlink_path = abs
 
   return buf
 end
@@ -77,12 +91,14 @@ function M.is_dir_info(buf)
   return vim.b[buf].vv_explorer_dir_info == true
 end
 
--- 目录属性页与二进制属性页共用同一套资源形态（nofile + bufhidden=wipe），
+-- 目录、二进制与失效软链接属性页共用同一套资源形态（nofile + bufhidden=wipe），
 -- 凡是「这不是用户内容」的判断都应该用它，而不是只认目录那一种
 ---@param buf integer
 ---@return boolean
 function M.is_info(buf)
-  return M.is_dir_info(buf) or vim.b[buf].vv_explorer_binary_info == true
+  return M.is_dir_info(buf)
+    or vim.b[buf].vv_explorer_binary_info == true
+    or vim.b[buf].vv_explorer_symlink_info == true
 end
 
 ---@param buf integer
@@ -98,9 +114,15 @@ function M.binary_path(buf)
 end
 
 ---@param buf integer
----@return string? abs 属性页对应的源路径（目录或二进制文件）；其它 buffer 为 nil
+---@return string? abs 失效软链接属性页记录的路径；其它 buffer 为 nil
+function M.symlink_path(buf)
+  return vim.b[buf].vv_explorer_symlink_path
+end
+
+---@param buf integer
+---@return string? abs 属性页对应的源路径（目录、二进制文件或失效软链接）；其它 buffer 为 nil
 function M.source_path(buf)
-  return M.binary_path(buf) or M.dir_path(buf)
+  return M.binary_path(buf) or M.symlink_path(buf) or M.dir_path(buf)
 end
 
 return M

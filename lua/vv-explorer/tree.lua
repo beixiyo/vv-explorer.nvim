@@ -19,11 +19,32 @@ end
 ---@param path string
 ---@param type string
 local function make_node(parent, name, path, type)
+  local is_symlink = type == 'link'
+  local link_target
+  local is_broken = false
+  local is_loop = false
+  local is_dir = type == 'directory'
+
+  if is_symlink then
+    link_target = uv.fs_readlink(path)
+    local target_stat, _, stat_err_name = uv.fs_stat(path)
+    if target_stat then
+      is_dir = target_stat.type == 'directory'
+    else
+      is_broken = true
+      is_loop = stat_err_name == 'ELOOP'
+    end
+  end
+
   return {
     name = name,
     path = norm(path),
     type = type,
-    is_dir = type == 'directory' or (type == 'link' and vim.fn.isdirectory(path) == 1),
+    is_dir = is_dir,
+    is_symlink = is_symlink,
+    link_target = link_target,
+    is_broken = is_broken,
+    is_loop = is_loop,
     parent = parent,
     children = nil,
     open = false,
@@ -52,8 +73,8 @@ function M.scan(node)
     local name, t = uv.fs_scandir_next(fs)
     if not name then break end
     local p = join(node.path, name)
-    if not t then
-      local stat = uv.fs_stat(p)
+    if not t or t == 'unknown' then
+      local stat = uv.fs_lstat(p)
       t = stat and stat.type or 'unknown'
     end
     children[name] = make_node(node, name, p, t)
@@ -130,11 +151,12 @@ function M.flatten(root, opts)
       local chain = { child.name }
       local tip = child
       local last_subs
+
       if tip.is_dir then
         M.ensure_scanned(tip)
         last_subs = children_sorted(tip, filter)
-        if opts.group_empty_dirs then
-          while #last_subs == 1 and last_subs[1].is_dir do
+        if opts.group_empty_dirs and not tip.is_symlink then
+          while #last_subs == 1 and last_subs[1].is_dir and not last_subs[1].is_symlink do
             chain[#chain + 1] = last_subs[1].name
             tip = last_subs[1]
             M.ensure_scanned(tip)

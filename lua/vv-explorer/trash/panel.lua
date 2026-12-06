@@ -2,13 +2,16 @@
 
 local M = {}
 
-local Keys = require('vv-utils.keys')
 local Confirm = require('vv-utils.confirm')
-local UIWindow = require('vv-utils.ui_window')
+local Rows = require('vv-utils.ui_rows')
+local UIView = require('vv-utils.ui_view')
 
 local uv = vim.uv or vim.loop
 
-local namespace = vim.api.nvim_create_namespace('vv-explorer.trash')
+-- 浮窗正文宽度（列），原目录列按剩余宽度截断；终端更窄时由 ui_window 收到屏幕内。高度按内容
+local WIDTH = 80
+-- 名字列的最大显示宽度，剩余宽度留给原路径
+local NAME_MAX_WIDTH = 32
 
 local function stat_snapshot(path)
   local ok, stat = pcall(uv.fs_lstat, path)
@@ -110,23 +113,12 @@ local function format_size(bytes)
   return string.format('%.1f GB', bytes / (1024 * 1024 * 1024))
 end
 
-local footer = {
-  { ' ' .. Keys.display('<CR>') .. '/r ', 'VVTrashFooterKey' },
-  { 'Restore  ', 'VVTrashFooter' },
-  { 'd ', 'VVTrashFooterKey' },
-  { 'Delete  ', 'VVTrashFooter' },
-  { Keys.display('<S-D>') .. ' ', 'VVTrashFooterKey' },
-  { 'Empty  ', 'VVTrashFooter' },
-  { 'q ', 'VVTrashFooterKey' },
-  { 'Close ', 'VVTrashFooter' },
-}
-
 local function panel_title(count, bytes)
   local summary = tostring(count) .. (count == 1 and ' item' or ' items')
   if bytes then summary = summary .. ' · ' .. format_size(bytes) end
   return {
     { ' 󰆴 Trash ', 'VVTrashTitle' },
-    { '· ' .. summary .. ' ', 'VVTrashFooter' },
+    { '· ' .. summary .. ' ', 'VVViewMuted' },
   }
 end
 
@@ -139,6 +131,43 @@ local function resolve_icon(basename)
   return '', 'VVTrashName'
 end
 
+---条目行：图标 + 名字 / 原目录 / 移入时间 / 大小，按列对齐；原目录按剩余宽度截断
+---@param entries VVExplorerTrashEntry[]
+---@param width integer 窗口正文宽度
+---@return VVUIViewItem[]
+local function entry_items(entries, width)
+  local cells, name_offsets = {}, {}
+  local name_width = 0
+
+  for index, entry in ipairs(entries) do
+    local icon, icon_highlight = resolve_icon(entry.basename)
+    name_offsets[index] = #icon + 1
+    local name = Rows.truncate({ { icon, icon_highlight }, { ' ' }, { entry.basename, 'VVTrashName' } }, NAME_MAX_WIDTH)
+    name_width = math.max(name_width, Rows.width(name))
+    cells[index] = {
+      name,
+      { { vim.fn.fnamemodify(entry.original_path, ':~:h'), 'VVTrashPath' } },
+      { { os.date('%m-%d %H:%M', entry.trashed_at), 'VVTrashDate' } },
+      { { format_size(entry.size_bytes), 'VVTrashSize' } },
+    }
+  end
+
+  -- ui_view 左侧留 2 列，日期 11 列，大小最长 9 列（如 1023.9 KB），列间各 2 列
+  local path_width = math.max(8, width - 2 - name_width - 11 - 9 - 3 * 2 - 1)
+  local lines = Rows.table(cells, { max_widths = { nil, path_width }, align = { nil, nil, nil, 'right' } })
+
+  local items = {}
+  for index, entry in ipairs(entries) do
+    items[index] = {
+      id = entry.trash_path,
+      row = lines[index],
+      -- name_offset：名字相对条目内容起始列的字节偏移（跳过图标）
+      data = { entry = entry, name_offset = name_offsets[index] },
+    }
+  end
+  return items
+end
+
 function M.setup()
   require('vv-utils.hl').register('vv-explorer.trash.hl', {
     VVTrashTitle = { link = 'Title' },
@@ -147,116 +176,34 @@ function M.setup()
     VVTrashDate = { fg = '#7aa2f7' },
     VVTrashSize = { fg = '#9ece6a' },
     VVTrashEmpty = { fg = '#565f89', italic = true },
-    VVTrashFooter = { fg = '#565f89' },
-    VVTrashFooterKey = { link = 'Special' },
   })
 end
 
+---当前打开的面板；再次打开同一 store 时聚焦并刷新它，不叠第二个浮窗
+---@type { view: VVUIViewHandle, store: VVExplorerTrashStore, reload: fun() }?
+local current
+
 ---@param store VVExplorerTrashStore
----@param state table?
-function M.open(store, state)
-  local entries = store:list()
-  local lines = {}
-  local extmarks = {}
-  local entry_by_line = {}
-  local name_columns = {}
-  local size_columns = {} -- 行号 → 大小列起始字节列（大小列在行尾，补写后原地替换）
-
-  if #entries == 0 then
-    local empty = '  Trash is empty'
-    lines[#lines + 1] = empty
-    extmarks[#extmarks + 1] = {
-      row = 0,
-      col = 0,
-      opts = { end_col = #empty, hl_group = 'VVTrashEmpty' },
-    }
-  else
-    for index, entry in ipairs(entries) do
-      local icon, icon_highlight = resolve_icon(entry.basename)
-      local date = os.date('%m-%d %H:%M', entry.trashed_at)
-      local size = format_size(entry.size_bytes)
-      local short_path = vim.fn.fnamemodify(entry.original_path, ':~:h')
-      local prefix = '  '
-      local column = #prefix
-      local name_end = column + #icon + 1 + #entry.basename
-      local info = '  ' .. short_path .. '  ' .. date .. '  ' .. size
-      lines[#lines + 1] = table.concat({ prefix, icon, ' ', entry.basename, info })
-
-      local row = #lines - 1
-      entry_by_line[#lines] = index
-      name_columns[#lines] = column + #icon + 1
-      extmarks[#extmarks + 1] = {
-        row = row,
-        col = column,
-        opts = { end_col = column + #icon, hl_group = icon_highlight },
-      }
-
-      column = column + #icon + 1
-      extmarks[#extmarks + 1] = {
-        row = row,
-        col = column,
-        opts = { end_col = column + #entry.basename, hl_group = 'VVTrashName' },
-      }
-
-      local path_start = name_end + 2
-      extmarks[#extmarks + 1] = {
-        row = row,
-        col = path_start,
-        opts = { end_col = path_start + #short_path, hl_group = 'VVTrashPath' },
-      }
-
-      local date_start = path_start + #short_path + 2
-      extmarks[#extmarks + 1] = {
-        row = row,
-        col = date_start,
-        opts = { end_col = date_start + #date, hl_group = 'VVTrashDate' },
-      }
-
-      local size_start = date_start + #date + 2
-      size_columns[#lines] = size_start
-      extmarks[#extmarks + 1] = {
-        row = row,
-        col = size_start,
-        opts = { end_col = size_start + #size, hl_group = 'VVTrashSize' },
-      }
+function M.open(store)
+  if current and current.view.is_open() then
+    if current.store == store then
+      vim.api.nvim_set_current_win(current.view.win)
+      current.reload()
+      return
     end
+    current.view.close()
   end
 
-  local buffer = vim.api.nvim_create_buf(false, true)
-  vim.api.nvim_buf_set_lines(buffer, 0, -1, false, lines)
-  for _, extmark in ipairs(extmarks) do
-    pcall(vim.api.nvim_buf_set_extmark, buffer, namespace, extmark.row, extmark.col, extmark.opts)
-  end
-  vim.bo[buffer].modifiable = false
-  vim.bo[buffer].bufhidden = 'wipe'
+  local entries = store:list() ---@type VVExplorerTrashEntry[] 当前显示的条目，每次刷新重读
+  local total_bytes ---@type integer? 整个回收站目录的大小，扫描完成前未知
 
-  local view = UIWindow.open_float(buffer, {
-    width = 80,
-    height = #lines,
-    border = 'rounded',
-    title = panel_title(#entries),
-    title_pos = 'center',
-    footer = footer,
-    footer_pos = 'center',
-    chrome = { cursorline = #entries > 0 },
-  })
-  local window = view.win
+  local view ---@type VVUIViewHandle
 
   local confirm_handle
-  local confirm_watch_ids = {}
-
-  local function clear_confirmation()
-    for _, id in ipairs(confirm_watch_ids) do
-      pcall(vim.api.nvim_del_autocmd, id)
-    end
-    confirm_watch_ids = {}
-    confirm_handle = nil
-  end
-
   local function cancel_confirmation()
     if not confirm_handle then return end
     local handle = confirm_handle
-    clear_confirmation()
+    confirm_handle = nil
     handle.close()
   end
 
@@ -269,12 +216,12 @@ function M.open(store, state)
     local on_cancel = opts.on_cancel
     opts.on_confirm = function()
       finished = true
-      clear_confirmation()
+      if confirm_handle == handle then confirm_handle = nil end
       if on_confirm then on_confirm() end
     end
     opts.on_cancel = function()
       finished = true
-      clear_confirmation()
+      if confirm_handle == handle then confirm_handle = nil end
       if on_cancel then on_cancel() end
     end
 
@@ -285,142 +232,67 @@ function M.open(store, state)
       return handle
     end
     confirm_handle = handle
-
-    local function cancel_if_pending()
-      if confirm_handle ~= handle then return end
-      cancel_confirmation()
-    end
-
-    confirm_watch_ids[#confirm_watch_ids + 1] = vim.api.nvim_create_autocmd('WinClosed', {
-      pattern = tostring(window),
-      once = true,
-      callback = cancel_if_pending,
-    })
-    confirm_watch_ids[#confirm_watch_ids + 1] = vim.api.nvim_create_autocmd('BufWipeout', {
-      buffer = buffer,
-      once = true,
-      callback = cancel_if_pending,
-    })
     return handle
   end
 
-  vim.api.nvim_create_autocmd('CursorMoved', {
-    buffer = buffer,
-    callback = function()
-      if not vim.api.nvim_win_is_valid(window) then return end
+  ---光标停在名字上：ui_view 把光标放在条目内容起始列，也就是图标上
+  local function snap_cursor()
+    if not view.is_open() or vim.api.nvim_get_current_win() ~= view.win then return end
+    local item = view.item()
+    if not item then return end
 
-      local cursor = vim.api.nvim_win_get_cursor(window)
-      local target = name_columns[cursor[1]]
-
-      if target and cursor[2] ~= target then
-        vim.api.nvim_win_set_cursor(window, { cursor[1], target })
-      end
-    end,
-  })
-
-  local size_scan = store:scan_size(function(bytes)
-    if not vim.api.nvim_win_is_valid(window) then return end
-    vim.api.nvim_win_set_config(window, {
-      title = panel_title(#entries, bytes),
-      title_pos = 'center',
-    })
-  end)
-
-  -- 目录大小补写完成后原地替换该行的大小列，不重开面板（不打断确认框、不丢光标）
-  local function update_size(trash_path, bytes)
-    if not vim.api.nvim_buf_is_valid(buffer) then return end
-    for line, index in pairs(entry_by_line) do
-      local entry = entries[index]
-
-      if entry.trash_path == trash_path then
-        entry.size_bytes = bytes
-        local size = format_size(bytes)
-        local start = size_columns[line]
-        local text = vim.api.nvim_buf_get_lines(buffer, line - 1, line, false)[1] or ''
-
-        vim.bo[buffer].modifiable = true
-        vim.api.nvim_buf_set_text(buffer, line - 1, start, line - 1, #text, { size })
-        vim.bo[buffer].modifiable = false
-
-        pcall(vim.api.nvim_buf_set_extmark, buffer, namespace, line - 1, start, {
-          end_col = start + #size,
-          hl_group = 'VVTrashSize',
-        })
-        return
-      end
-    end
+    local line, col = view.pos_of(item.id)
+    local cursor = vim.api.nvim_win_get_cursor(view.win)
+    if cursor[1] ~= line then return end
+    local target = col + item.data.name_offset
+    if cursor[2] ~= target then pcall(vim.api.nvim_win_set_cursor, view.win, { line, target }) end
   end
 
-  local unsubscribe_size = store:on_size(update_size)
-  -- 上次扫描中途退出 Neovim 的条目没有大小，打开面板时补跑
-  store:ensure_sizes(entries)
-
-  -- 面板可以被 q / <Esc> / :q / 关窗等多条路径关掉，只在 close() 里取消会漏；
-  -- buffer 是 bufhidden=wipe，BufWipeout 覆盖全部路径
-  vim.api.nvim_create_autocmd('BufWipeout', {
-    buffer = buffer,
-    once = true,
-    callback = function()
-      cancel_confirmation()
-      size_scan.cancel()
-      unsubscribe_size()
-    end,
-    desc = 'vv-explorer: cancel trash size scan',
-  })
-
-  vim.api.nvim_create_autocmd('WinClosed', {
-    pattern = tostring(window),
-    once = true,
-    callback = cancel_confirmation,
-    desc = 'vv-explorer: cancel trash confirmation',
-  })
-
-  local function close()
-    view.close()
-  end
-
-  local function current_entry()
-    local line = vim.api.nvim_win_get_cursor(window)[1]
-    local index = entry_by_line[line]
-    return index and entries[index] or nil
-  end
-
+  ---按条目 id 原地重绘
   local function refresh()
-    close()
-    M.open(store, state)
+    if not view.is_open() then return end
+    view.refresh()
+    snap_cursor()
   end
 
-  local mapping_options = { buffer = buffer, nowait = true, silent = true }
-  vim.keymap.set('n', 'q', close, vim.tbl_extend('force', mapping_options, {
-    desc = 'vv-explorer: close trash',
-  }))
-  vim.keymap.set('n', '<Esc>', close, vim.tbl_extend('force', mapping_options, {
-    desc = 'vv-explorer: close trash',
-  }))
+  local size_scan
+  local function scan_total()
+    if size_scan then size_scan.cancel() end
+    total_bytes = nil
+    size_scan = store:scan_size(function(bytes)
+      total_bytes = bytes
+      refresh()
+    end)
+  end
 
-  local function restore()
-    local entry = current_entry()
-    if not entry then return end
-    local ok, destination = pcall(store.restore, store, entry)
+  ---回收站内容被本面板改动后：重绘，并重新统计总大小、补跑缺失的目录大小
+  local function reload()
+    if not view.is_open() then return end
+    scan_total()
+    refresh()
+    -- 上次扫描中途退出 Neovim 的条目没有大小，打开面板时补跑
+    store:ensure_sizes(entries)
+  end
+
+  local unsubscribe_size
+
+  ---@param item VVUIViewItem?
+  local function restore(_, item)
+    if not item then return end
+    local ok, destination = pcall(store.restore, store, item.data.entry)
     if not ok then
       vim.notify(tostring(destination), vim.log.levels.WARN)
       return
     end
     vim.notify('Restored: ' .. vim.fn.fnamemodify(destination, ':.'))
-    refresh()
+    reload()
   end
 
-  vim.keymap.set('n', 'r', restore, vim.tbl_extend('force', mapping_options, {
-    desc = 'vv-explorer: restore from trash',
-  }))
-  vim.keymap.set('n', '<CR>', restore, vim.tbl_extend('force', mapping_options, {
-    desc = 'vv-explorer: restore from trash',
-  }))
+  ---@param item VVUIViewItem?
+  local function delete(_, item)
+    if not item then return end
 
-  vim.keymap.set('n', 'd', function()
-    local entry = current_entry()
-    if not entry then return end
-
+    local entry = item.data.entry
     local snapshot = entry_snapshot(entry)
     open_confirmation({
       title = 'Permanently delete?',
@@ -440,14 +312,12 @@ function M.open(store, state)
           return
         end
         vim.notify('Permanently deleted: ' .. live.basename)
-        refresh()
+        reload()
       end,
     })
-  end, vim.tbl_extend('force', mapping_options, {
-    desc = 'vv-explorer: permanently delete',
-  }))
+  end
 
-  vim.keymap.set('n', 'D', function()
+  local function empty()
     local snapshots = vim.tbl_map(entry_snapshot, entries)
     open_confirmation({
       title = 'Empty entire trash?',
@@ -470,16 +340,52 @@ function M.open(store, state)
           vim.notify('vv-explorer: empty trash errors:\n' .. table.concat(failed, '\n'), vim.log.levels.ERROR)
         end
         vim.notify('Trash emptied')
-        refresh()
+        reload()
       end,
     })
-  end, vim.tbl_extend('force', mapping_options, {
-    desc = 'vv-explorer: empty trash',
-  }))
-
-  if #entries > 0 then
-    pcall(vim.api.nvim_win_set_cursor, window, { 1, name_columns[1] or 0 })
   end
+
+  view = UIView.open({
+    width = WIDTH,
+    height = 'content',
+    filetype = 'vv-explorer-trash',
+    desc_prefix = 'vv-explorer',
+    expand_key = false,
+    section_keys = false,
+    page = function(handle)
+      entries = store:list()
+      local title = panel_title(#entries, total_bytes)
+      if #entries == 0 then
+        return { title = title, sections = {}, empty = { { 'Trash is empty', 'VVTrashEmpty' } } }
+      end
+      return {
+        title = title,
+        sections = { { id = 'entries', items = entry_items(entries, vim.api.nvim_win_get_width(handle.win)) } },
+      }
+    end,
+    actions = {
+      { key = { '<CR>', 'r' }, desc = 'Restore', hint = 'all', run = restore },
+      { key = 'd', desc = 'Delete', run = delete },
+      { key = 'D', desc = 'Empty', run = empty },
+    },
+    -- q / <Esc> / :q / 关窗等全部关闭路径都会走到这里，只触发一次
+    on_close = function()
+      cancel_confirmation()
+      if size_scan then size_scan.cancel() end
+      if unsubscribe_size then unsubscribe_size() end
+      if current and current.view == view then current = nil end
+    end,
+  })
+
+  current = { view = view, store = store, reload = reload }
+
+  vim.api.nvim_create_autocmd('CursorMoved', { buffer = view.buf, callback = snap_cursor })
+  -- 目录大小补写完成后按条目 id 原地重绘，不重开面板（不打断确认框、不丢光标）
+  unsubscribe_size = store:on_size(function() refresh() end)
+
+  scan_total()
+  snap_cursor()
+  store:ensure_sizes(entries)
 end
 
 return M

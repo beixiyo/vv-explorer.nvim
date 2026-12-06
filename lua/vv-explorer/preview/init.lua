@@ -59,25 +59,30 @@ M.invalidate_dir_cache = Dir.invalidate_cache
 ---@param state table
 ---@param path string
 function M.preview_file(state, path)
-  if vim.fn.filereadable(path) == 0 then return end
+  local abs = vim.fs.normalize(vim.fn.fnamemodify(path, ':p'))
+  if abs ~= '/' then abs = abs:gsub('/+$', '') end
+
+  local broken_info = FilePolicy.broken_symlink_info(abs)
+  if not broken_info and vim.fn.filereadable(path) == 0 then return end
   Dir.cancel_scan(state)
 
-  local abs = vim.fs.normalize(vim.fn.fnamemodify(path, ':p'))
-  local info = FilePolicy.binary_info(abs, state.opts.binary)
+  local info = broken_info or FilePolicy.binary_info(abs, state.opts.binary)
   local main = MainWin.find_main_win(state.win, state)
   if not main then return end
   if not vim.api.nvim_win_is_valid(main) then return end
 
   local cur_buf = vim.api.nvim_win_get_buf(main)
   local cur_buf_name = vim.fs.normalize(vim.api.nvim_buf_get_name(cur_buf))
-  local cur_binary_path = InfoBuf.binary_path(cur_buf)
-  if info and cur_binary_path == abs then return end
+  if broken_info and InfoBuf.symlink_path(cur_buf) == abs then return end
+  if info and not broken_info and InfoBuf.binary_path(cur_buf) == abs then return end
   if not info and cur_buf_name == abs then return end
 
   local target
   local is_fixed = false
   local was_listed = false
-  if info then
+  if broken_info then
+    target = InfoBuf.create_symlink(broken_info, path, abs)
+  elseif info then
     target = InfoBuf.create_binary(info, path, abs)
   else
     -- 用 bufadd + bufload，保留焦点在树窗口；窗口换 buf 不动焦点
@@ -120,11 +125,67 @@ function M.preview_file(state, path)
   })
 end
 
+-- 把会话窗口还给预览开始前的内容；窗口已不归会话掌控（用户在里面打开了别的东西）时不动
+---@param state table
+---@param session VVExplorerPreviewSession?
+local function restore_session_window(state, session)
+  if not Mount.owns_window(session) then return end
+  local win, buf, restore_buf = session.win, session.buf, session.restore_buf
+  if vim.bo[buf].modified then
+    vim.bo[buf].buflisted = true
+    Mount.clear_bufferline(win, buf, true)
+    return
+  end
+
+  -- 四级兜底，命中即止：
+  --   ① 预览链开始前主窗真正显示的 buffer（用户手头正开着的文件）
+  --   ② state.opts.restore_main_win 自定义策略
+  --   ③ vv-dashboard（可选依赖，装了才用）
+  --   ④ 空白 buffer：原 buffer 失效时也撤下未确认预览
+  if restore_buf and vim.api.nvim_buf_is_valid(restore_buf) then
+    if pcall(vim.api.nvim_win_set_buf, win, restore_buf) then
+      pcall(vim.api.nvim_win_call, win, function() vim.fn.winrestview(session.view) end)
+      return
+    end
+  end
+
+  -- 二、三级都在 win 的窗口与 tabpage 上下文中执行：restore_main_win 和 vv-dashboard
+  -- 都是「在当前窗口打开」的语义，不切上下文就会把内容推到用户当前所在的另一个 tab
+  local restore = state.opts.restore_main_win
+  pcall(vim.api.nvim_win_call, win, function()
+    -- ② 用户自定义策略优先，它比内置适配更清楚该显示什么；报错也不能中断后续兜底
+    if restore then
+      pcall(restore, win)
+      if vim.api.nvim_win_get_buf(win) ~= buf then return end
+    end
+
+    -- ③ 内置可选适配：装了 vv-dashboard 就交还给它，比空白 buffer 更像「回到起点」
+    MainWin.restore_with_dashboard(win)
+  end)
+
+  -- ④ 回调未接管时沿用空白兜底，不保留未确认预览
+  if vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_buf(win) == buf then
+    MainWin.replace_with_blank(win)
+  end
+end
+
+-- 属性页（目录统计 / 二进制信息）不是用户内容，脱离预览会话后没有任何入口会再替换它：
+-- 会话在别处结算（分屏打开、提交到另一个窗口、所属路径被删除）时，先把它占着的窗口还回去，
+-- 否则它会一直留在那个窗口里
+---@param state table
+local function evict_info(state)
+  local session = Mount.session[state]
+  if Mount.owns_window(session) and InfoBuf.is_info(session.buf) then
+    restore_session_window(state, session)
+  end
+end
+
 -- 丢弃当前预览：不升级、不复原。用于「没有主窗 / 在别处（分屏）打开」的场景
 ---@param state table
 function M.discard(state)
   if M._cancel[state] then M._cancel[state]() end
   Dir.cancel_scan(state)
+  evict_info(state)
   Mount.drop(state, Mount.preview[state], Mount.preview_win[state])
   Mount.reset(state)
 end
@@ -138,47 +199,7 @@ function M.restore(state)
   if M._cancel[state] then M._cancel[state]() end
   Mount.reset(state)
 
-  local function restore_window()
-    if not Mount.owns_window(session) then return end
-    local win, buf, restore_buf = session.win, session.buf, session.restore_buf
-    if vim.bo[buf].modified then
-      vim.bo[buf].buflisted = true
-      Mount.clear_bufferline(win, buf, true)
-      return
-    end
-
-    -- 四级兜底，命中即止：
-    --   ① 预览链开始前主窗真正显示的 buffer（用户手头正开着的文件）
-    --   ② state.opts.restore_main_win 自定义策略
-    --   ③ vv-dashboard（可选依赖，装了才用）
-    --   ④ 空白 buffer：原 buffer 失效时也撤下未确认预览
-    if restore_buf and vim.api.nvim_buf_is_valid(restore_buf) then
-      if pcall(vim.api.nvim_win_set_buf, win, restore_buf) then
-        pcall(vim.api.nvim_win_call, win, function() vim.fn.winrestview(session.view) end)
-        return
-      end
-    end
-
-    -- 二、三级都在 win 的窗口与 tabpage 上下文中执行：restore_main_win 和 vv-dashboard
-    -- 都是「在当前窗口打开」的语义，不切上下文就会把内容推到用户当前所在的另一个 tab
-    local restore = state.opts.restore_main_win
-    pcall(vim.api.nvim_win_call, win, function()
-      -- ② 用户自定义策略优先，它比内置适配更清楚该显示什么；报错也不能中断后续兜底
-      if restore then
-        pcall(restore, win)
-        if vim.api.nvim_win_get_buf(win) ~= buf then return end
-      end
-
-      -- ③ 内置可选适配：装了 vv-dashboard 就交还给它，比空白 buffer 更像「回到起点」
-      MainWin.restore_with_dashboard(win)
-    end)
-
-    -- ④ 回调未接管时沿用空白兜底，不保留未确认预览
-    if vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_buf(win) == buf then
-      MainWin.replace_with_blank(win)
-    end
-  end
-  restore_window()
+  restore_session_window(state, session)
   -- clear_preview 会同步刷新 bufferline；必须先换走悬停内容，否则已 listed 的
   -- 跨分屏预览会在 preview 标记撤销后被当成当前固定标签纳入原窗口。
   Mount.drop(state, dynamic, dynamic_win)
@@ -218,6 +239,7 @@ function M.commit(state, win)
 
   -- 陈旧预览（指向另一个 buffer）→ 丢弃，绝不升级
   if pv and pv ~= committed then
+    evict_info(state)
     Mount.drop(state, pv, Mount.preview_win[state])
   end
 
@@ -243,6 +265,7 @@ function M.clear_if_deleted(state, path_set)
   if raw == '' then return end
   local name = Fs.realpath(raw):gsub('/+$', '')
   if path_set[name] then
+    evict_info(state)
     Mount.clear_bufferline(Mount.preview_win[state], buf, false)
     Mount.reset(state)
   end

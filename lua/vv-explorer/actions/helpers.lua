@@ -175,6 +175,12 @@ function H.is_binary(path, opts)
   return FilePolicy.is_binary(path, opts.binary)
 end
 
+---@param path string
+---@return boolean
+function H.is_broken_symlink(path)
+  return FilePolicy.broken_symlink_info(path) ~= nil
+end
+
 ---@param state table
 function H.ensure_state_fields(state)
   state.selection = state.selection or {}

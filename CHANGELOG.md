@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.7.0 - 2026-12-06
+
+### Added
+
+- 文件树软链接支持行尾展示 `→ target` 指向，新增 `symlink_target` 配置（`'direct'` / `'resolved'` / `false`，默认 `'direct'`）
+- 新增高亮组 `VVExplorerSymlink`（默认 `Comment`）与 `VVExplorerSymlinkBroken`（默认 `DiagnosticError`），失效或成环软链接以错误色标出
+- 失效或成环软链接支持属性页预览，展示原始目标、解析断点与成环状态
+
+### Changed
+
+- 回收站面板改用 `vv-utils.ui_view`
+- 文件与目录属性页改用 `vv-utils.fs.file_format` / `dir_format`，目录预览同步展示软链接指向与真实路径
+
+### Fixed
+
+- 预览目录、二进制或失效软链接信息页时，删除条目或分屏打开其他文件不再导致信息页残留且无法被替换
+- 重命名或移动时语言服务拒绝计算 import 编辑添加 WARN 提示
+
 ## 0.6.1 - 2026-11-06
 
 ### Changed

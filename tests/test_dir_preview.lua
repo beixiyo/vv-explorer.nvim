@@ -567,4 +567,123 @@ T["vv-dashboard 已在别处打开时不调用 open，直接退化为空白 buff
   end)
 end
 
+T["会话在别处结算时目录属性页归还窗口，不残留"] = function()
+  child.lua_func(function()
+    local F = dofile(vim.env.VV_TEST_REPO .. '/tests/fixtures/dir_preview.lua')()
+    local Preview = F.Preview
+    local root, nested = F.make_fixture()
+    local main, state = F.open_layout()
+    local seed = vim.api.nvim_win_get_buf(main)
+
+    local function is_info(win) return vim.b[vim.api.nvim_win_get_buf(win)].vv_explorer_dir_info == true end
+
+    -- 分屏打开：目录属性页还挂在主窗时丢弃会话（快速移到文件并立刻分屏打开时，文件预览尚未替换它）
+    Preview.preview_dir(state, root)
+    assert(is_info(main))
+    Preview.discard(state)
+    assert(vim.api.nvim_win_get_buf(main) == seed, '丢弃会话后主窗应回到预览前的 buffer')
+
+    -- 提交到另一个窗口
+    Preview.preview_dir(state, root)
+    vim.api.nvim_set_current_win(main)
+    vim.cmd('rightbelow vsplit ' .. vim.fn.fnameescape(root .. '/a.txt'))
+    local other = vim.api.nvim_get_current_win()
+    Preview.commit(state, other)
+    assert(vim.api.nvim_win_get_buf(main) == seed, '提交到其它窗口后主窗应回到预览前的 buffer')
+    vim.api.nvim_win_close(other, true)
+
+    -- 属性页对应的目录被删除
+    Preview.preview_dir(state, nested)
+    assert(is_info(main))
+    Preview.clear_if_deleted(state, { [require('vv-utils.fs').realpath(nested)] = true })
+    assert(vim.api.nvim_win_get_buf(main) == seed, '目录被删除后主窗应回到预览前的 buffer')
+
+    -- 兜底：已经脱离会话的属性页仍可被下一次预览替换
+    Preview.preview_dir(state, root)
+    local orphan = vim.api.nvim_win_get_buf(main)
+    require('vv-explorer.preview.mount').reset(state)
+    Preview._last_editor_win[vim.api.nvim_get_current_tabpage()] = nil
+    assert(Preview.find_main_win(state.win, state) == main, '孤立属性页所在窗口应仍可作为主窗')
+    Preview.preview_file(state, root .. '/a.txt')
+    assert(vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(main)):find('a.txt', 1, true))
+    assert(not vim.api.nvim_buf_is_valid(orphan), '被替换的属性页应随 bufhidden=wipe 回收')
+
+    Preview.discard(state)
+    vim.fn.delete(root, 'rf')
+  end)
+end
+
+T["软链接目录、二进制软链接与失效软链接在属性页显示指向并遵守会话结算"] = function()
+  child.lua_func(function()
+    local F = dofile(vim.env.VV_TEST_REPO .. '/tests/fixtures/dir_preview.lua')()
+    local Preview = F.Preview
+    local Actions = require('vv-explorer.actions')
+    local Paths = require('vv-explorer.transfer.paths')
+    local root, nested = F.make_fixture()
+    local main, state = F.open_layout()
+    local seed = vim.api.nvim_win_get_buf(main)
+
+    -- 1. 软链接目录：显示 Symlink 与 Resolved，且删除链接自身后能撤下属性页
+    local dir_link = root .. '/nested-link'
+    assert(vim.uv.fs_symlink('nested', dir_link))
+    Preview.preview_dir(state, dir_link)
+    local dir_lines = vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(main), 0, -1, false)
+    assert(vim.tbl_contains(dir_lines, 'Symlink: nested'), '软链接目录属性页应显示原始目标')
+    assert(vim.tbl_contains(dir_lines, 'Resolved: ' .. vim.fs.normalize(assert(vim.uv.fs_realpath(nested)))),
+      '相对软链接目录属性页应显示解析后的真实路径')
+
+    local dir_link_op = Paths.operation_path(dir_link)
+    assert(vim.uv.fs_unlink(dir_link))
+    Preview.clear_if_deleted(state, { [dir_link_op] = true })
+    assert(vim.api.nvim_win_get_buf(main) == seed, '删除软链接目录后主窗应归还给预览前内容')
+
+    -- 2. 指向二进制文件的软链接：显示 Binary file + Symlink + Resolved
+    local bin_real = root .. '/real.bin'
+    local fd = assert(vim.uv.fs_open(bin_real, 'w', 420))
+    vim.uv.fs_write(fd, 'bin\0data', 0)
+    vim.uv.fs_close(fd)
+    local bin_link = root .. '/link.bin'
+    assert(vim.uv.fs_symlink('real.bin', bin_link))
+
+    Preview.preview_file(state, bin_link)
+    local bin_lines = vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(main), 0, -1, false)
+    assert(bin_lines[1] == 'Binary file', '二进制软链接应显示 Binary file 标题')
+    assert(vim.tbl_contains(bin_lines, 'Symlink: real.bin'), '二进制软链接应显示原始目标')
+    assert(vim.tbl_contains(bin_lines, 'Resolved: ' .. vim.fs.normalize(assert(vim.uv.fs_realpath(bin_real)))),
+      '相对二进制软链接应显示解析路径')
+
+    -- 3. 失效软链接：即使关闭二进制拦截也显示 Broken symlink，且 <CR> 聚焦属性页而不建空文件
+    state.opts.binary.intercept = false
+    local broken = root .. '/dead-link'
+    assert(vim.uv.fs_symlink('no-such-target', broken))
+    Preview.preview_file(state, broken)
+    local broken_buf = vim.api.nvim_win_get_buf(main)
+    assert(vim.b[broken_buf].vv_explorer_symlink_info == true, '失效软链接应挂载 symlink 属性页')
+    local broken_lines = vim.api.nvim_buf_get_lines(broken_buf, 0, -1, false)
+    assert(broken_lines[1] == 'Broken symlink', '失效软链接应显示 Broken symlink 标题')
+    assert(vim.tbl_contains(broken_lines, 'Symlink: no-such-target'),
+      '失效软链接应保留原始目标')
+    assert(vim.tbl_contains(broken_lines, 'Resolved: ' .. vim.fs.normalize(assert(vim.uv.fs_realpath(root))) .. '/no-such-target (missing)'),
+      '相对失效软链接应在 Resolved 行标明缺失路径')
+
+    -- 模拟在树里对失效软链接执行 open：应聚焦到属性页，不执行 :edit
+    state.rows = { { node = { path = broken, name = 'dead-link', is_dir = false, type = 'link' } } }
+    vim.api.nvim_buf_set_lines(state.buf, 0, -1, false, { root, 'dead-link' })
+    vim.api.nvim_set_current_win(state.win)
+    vim.api.nvim_win_set_cursor(state.win, { 2, 0 })
+    Actions.open(state)
+    assert(vim.api.nvim_get_current_win() == main, '打开失效软链接应聚焦到属性页窗口')
+    assert(vim.api.nvim_win_get_buf(main) == broken_buf, '打开失效软链接不应覆盖成空白 :edit buffer')
+
+    local broken_op = Paths.operation_path(broken)
+    assert(vim.uv.fs_unlink(broken))
+    Preview.clear_if_deleted(state, { [broken_op] = true })
+    assert(vim.api.nvim_win_get_buf(main) == seed, '删除失效软链接后主窗应归还给预览前内容')
+    assert(not vim.api.nvim_buf_is_valid(broken_buf), '被撤下的失效软链接属性页应自动回收')
+
+    Preview.discard(state)
+    vim.fn.delete(root, 'rf')
+  end)
+end
+
 return T

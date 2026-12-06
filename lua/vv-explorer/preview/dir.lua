@@ -5,7 +5,7 @@
 --   ② 光标一移开就物理取消：经 vv-utils.async scope 的 latest-wins 传导到 scan handle
 --   ③ 跑完的结果进缓存，直到文件系统发生变化（由 watch 调 invalidate_cache 作废）
 
-local DirRender = require('vv-utils.fs.dir_render')
+local DirFormat = require('vv-utils.fs.dir_format')
 local DirScan = require('vv-utils.fs.dir_scan')
 local Keys = require('vv-utils.keys')
 local InfoBuf = require('vv-explorer.preview.info_buf')
@@ -73,7 +73,8 @@ local function start_scan(state, abs, buf, shallow, display_path, config, mode)
   local function render(scan)
     if not vim.api.nvim_buf_is_valid(buf) then return false end
     if InfoBuf.dir_path(buf) ~= abs then return false end
-    InfoBuf.write(buf, DirRender.lines(shallow, {
+
+    InfoBuf.write(buf, DirFormat.lines(shallow, {
       display_path = display_path,
       scan = scan,
     }))
@@ -114,6 +115,7 @@ function M.preview(state, path)
   if not config.enabled then return end
 
   local abs = vim.fs.normalize(vim.fn.fnamemodify(path, ':p'))
+  if abs ~= '/' then abs = abs:gsub('/+$', '') end
   local main = MainWin.find_main_win(state.win, state)
   if not main then return end
   if not vim.api.nvim_win_is_valid(main) then return end
@@ -132,7 +134,7 @@ function M.preview(state, path)
   local buf = InfoBuf.create()
   InfoBuf.mark_dir(buf, abs)
 
-  local lines = DirRender.lines(shallow, { display_path = path, scan = cached })
+  local lines = DirFormat.lines(shallow, { display_path = path, scan = cached })
   local show_hint = config.recursive and config.scan_on_demand and shallow.readable and not cached
   if show_hint then
     lines[#lines + 1] = ''
@@ -164,6 +166,7 @@ function M.scan(state, path)
   if not config.enabled or not config.recursive then return end
 
   local abs = vim.fs.normalize(vim.fn.fnamemodify(path, ':p'))
+  if abs ~= '/' then abs = abs:gsub('/+$', '') end
   local main = MainWin.find_main_win(state.win, state)
   if not main or not vim.api.nvim_win_is_valid(main) then return end
 

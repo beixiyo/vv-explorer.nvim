@@ -136,4 +136,109 @@ T['下次绘制读取当前过滤策略，磁盘刷新后重建分组与光标�
   end)
 end
 
+T['软链接节点在文件树显示指向并高亮失效链接，且环路软链接目录不触发死循环'] = function()
+  child.lua_func(function()
+    local Tree = require('vv-explorer.tree')
+    local Render = require('vv-explorer.render')
+    local root = vim.env.VV_TEST_TMP .. '/symlink-tree'
+    vim.fn.mkdir(root .. '/real_dir/child', 'p')
+    vim.fn.mkdir(root .. '/wrapper', 'p')
+    vim.fn.writefile({ 'hello' }, root .. '/real.txt')
+
+    assert(vim.uv.fs_symlink('real.txt', root .. '/file_link'))
+    assert(vim.uv.fs_symlink('../real_dir', root .. '/wrapper/dir_link'))
+    assert(vim.uv.fs_symlink('missing_target', root .. '/broken_link'))
+    assert(vim.uv.fs_symlink('.', root .. '/loop_dir'))
+
+    local home_target = vim.uv.os_homedir() .. '/sample-symlink-target'
+    assert(vim.uv.fs_symlink(home_target, root .. '/home_link'))
+
+    local state = {
+      root = Tree.new_root(root),
+      buf = vim.api.nvim_create_buf(false, true),
+      win = vim.api.nvim_get_current_win(),
+      opts = require('vv-explorer.config').resolve({ group_empty_dirs = true }),
+    }
+    vim.api.nvim_win_set_buf(state.win, state.buf)
+    Tree.expand_to(state.root, root .. '/wrapper/dir_link')
+    Render.render(state)
+
+    -- 包装目录内仅有软链接目录时不得折叠跨过软链接边界
+    assert(state.path_to_row[root .. '/wrapper'] ~= state.path_to_row[root .. '/wrapper/dir_link'],
+      'group_empty_dirs 不应把软链接目录折叠进父目录行')
+    assert(state.path_to_row[root .. '/loop_dir'], '自指环路软链接目录应正常渲染且不死循环')
+
+    local ns = vim.api.nvim_get_namespaces()['vv-explorer']
+    local function row_virt(path)
+      local lnum = assert(state.path_to_row[path], '缺少节点行：' .. path)
+      local marks = vim.api.nvim_buf_get_extmarks(state.buf, ns, { lnum - 1, 0 }, { lnum - 1, -1 }, { details = true })
+      for _, mark in ipairs(marks) do
+        if mark[4].virt_text then return mark[4].virt_text end
+      end
+    end
+
+    local file_virt = assert(row_virt(root .. '/file_link'), '文件软链接应渲染 inline virt_text')
+    assert(file_virt[1][1] == ' → real.txt' and file_virt[1][2] == 'VVExplorerSymlink',
+      '有效文件软链接应显示指向与普通高亮：' .. vim.inspect(file_virt))
+
+    local dir_virt = assert(row_virt(root .. '/wrapper/dir_link'), '目录软链接应渲染 inline virt_text')
+    assert(dir_virt[1][1] == ' → ../real_dir' and dir_virt[1][2] == 'VVExplorerSymlink',
+      '有效目录软链接应显示指向与普通高亮：' .. vim.inspect(dir_virt))
+
+    local broken_virt = assert(row_virt(root .. '/broken_link'), '失效软链接应渲染 inline virt_text')
+    assert(broken_virt[1][1] == ' → missing_target' and broken_virt[1][2] == 'VVExplorerSymlinkBroken',
+      '失效软链接应显示指向与错误高亮：' .. vim.inspect(broken_virt))
+
+    local home_virt = assert(row_virt(root .. '/home_link'), '指向 $HOME 下的软链接应渲染 inline virt_text')
+    assert(home_virt[1][1] == ' → ~/sample-symlink-target',
+      '$HOME 绝对软链接目标应折叠为 ~：' .. vim.inspect(home_virt))
+
+    -- 真实 buffer 文本仍只含文件名，不污染真实列
+    local lines = vim.api.nvim_buf_get_lines(state.buf, 0, -1, false)
+    local fl = state.path_to_row[root .. '/file_link']
+    assert(lines[fl]:sub(state.name_cols[fl] + 1) == 'file_link', 'buffer 真实行文不得掺入软链接后缀')
+
+    -- 多级软链接与 symlink_target = 'direct' | 'resolved' | false
+    assert(vim.uv.fs_symlink('file_link', root .. '/chain_link'))
+    assert(vim.uv.fs_symlink('broken_link', root .. '/broken_chain'))
+    assert(vim.uv.fs_symlink('cycle_b', root .. '/cycle_a'))
+    assert(vim.uv.fs_symlink('cycle_a', root .. '/cycle_b'))
+    Tree.refresh(state.root)
+    Render.render(state)
+
+    local direct_chain = assert(row_virt(root .. '/chain_link'))
+    assert(direct_chain[1][1] == ' → file_link', '默认 direct 模式应只跟一跳：' .. vim.inspect(direct_chain))
+
+    state.opts.symlink_target = 'resolved'
+    Render.render(state)
+    local real_root = vim.fs.normalize(assert(vim.uv.fs_realpath(root)))
+    local resolved_chain = assert(row_virt(root .. '/chain_link'))
+    assert(resolved_chain[1][1] == ' → ' .. real_root .. '/real.txt',
+      'resolved 模式应显示最终文件位置：' .. vim.inspect(resolved_chain))
+    local resolved_broken = assert(row_virt(root .. '/broken_chain'))
+    assert(resolved_broken[1][1] == ' → ' .. real_root .. '/missing_target'
+      and resolved_broken[1][2] == 'VVExplorerSymlinkBroken',
+      'resolved 模式对多级失效软链接应显示最终缺失位置：' .. vim.inspect(resolved_broken))
+    local resolved_cycle = assert(row_virt(root .. '/cycle_a'))
+    assert(resolved_cycle[1][1] == ' → cycle_b (loop)'
+      and resolved_cycle[1][2] == 'VVExplorerSymlinkBroken',
+      'resolved 模式对成环软链接应标明 (loop)：' .. vim.inspect(resolved_cycle))
+
+    state.opts.symlink_target = false
+    Render.render(state)
+    assert(row_virt(root .. '/chain_link') == nil, 'symlink_target=false 时不应渲染软链接指向')
+    assert(row_virt(root .. '/broken_link') == nil, 'symlink_target=false 时失效软链接也不应渲染后缀')
+    local broken_row = state.path_to_row[root .. '/broken_link']
+    local broken_marks = vim.api.nvim_buf_get_extmarks(state.buf, ns, { broken_row - 1, 0 }, { broken_row - 1, -1 }, { details = true })
+    local has_broken_hl = false
+    for _, mark in ipairs(broken_marks) do
+      if mark[4].hl_group == 'VVExplorerSymlinkBroken' then has_broken_hl = true end
+    end
+    assert(has_broken_hl, 'symlink_target=false 时失效软链接名称仍应保留错误色高亮')
+
+    local ok = pcall(require('vv-explorer.config').resolve, { symlink_target = 'invalid' })
+    assert(not ok, '非法 symlink_target 应在配置边界报错')
+  end)
+end
+
 return T

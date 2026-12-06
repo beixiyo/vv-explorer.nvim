@@ -240,7 +240,12 @@ end
 ---@param timeout_ms integer
 ---@param on_done fun(timed_out: boolean, pending: VVExplorerLspPendingEdits?)
 function M.will_rename_many_async(renames, timeout_ms, on_done)
-  FileOperations.will_rename_many_async(renames, timeout_ms, function(edits, timed_out)
+  FileOperations.will_rename_many_async(renames, timeout_ms, function(edits, timed_out, errors)
+    for _, failure in ipairs(errors or {}) do
+      vim.notify(('vv-explorer: %s failed to compute rename edits: %s'):format(failure.client, failure.message),
+        vim.log.levels.WARN)
+    end
+
     local ok, pending = pcall(apply_pending, edits)
     if not ok then
       vim.notify('vv-explorer: ' .. tostring(pending), vim.log.levels.ERROR)

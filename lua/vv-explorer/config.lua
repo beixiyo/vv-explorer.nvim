@@ -52,6 +52,7 @@ local M = {}
 ---@field persist_open boolean 跨 Neovim 会话恢复上次的打开状态 @default false
 ---@field hidden boolean 显示 dotfile（`.` 开头） @default false
 ---@field group_empty_dirs boolean 单链 dir 合并显示 @default true
+---@field symlink_target 'direct'|'resolved'|false 文件树软链接行尾指向模式：`'direct'` 只跟一跳，`'resolved'` 显示最终目标位置，`false` 不显示指向 @default 'direct'
 ---@field preview boolean VSCode 风单击预览 @default true
 ---@field preview_debounce_ms integer 连续移动间隔阈值及尾沿防抖延迟（毫秒）；单步立即预览，0 = 始终立即 @default 138
 ---@field restore_main_win fun(win:integer)? explorer 关闭或 suspend 时若未确认预览（文件 / 目录 / 二进制属性）仍挂在原主窗，且预览开始前的 buffer 已失效，调用它把该窗口交还中性内容。回调在 win 所在窗口与 tabpage 的上下文中执行；缺省、报错或未能换走目标 buffer 时依次回退到 vv-dashboard（装了才用）与空白 buffer @default nil
@@ -110,6 +111,7 @@ local defaults = {
   persist_open = false,
   hidden = false,
   group_empty_dirs = true,
+  symlink_target = 'direct',
   preview = true,
   preview_debounce_ms = 138,
   watch = true,
@@ -263,6 +265,11 @@ function M.resolve(opts)
 
   if type(config.yank_notify) ~= 'boolean' then
     error('vv-explorer: yank_notify must be a boolean')
+  end
+
+  local symlink_target = config.symlink_target
+  if symlink_target ~= 'direct' and symlink_target ~= 'resolved' and symlink_target ~= false then
+    error("vv-explorer: symlink_target must be 'direct', 'resolved', or false")
   end
 
   return config

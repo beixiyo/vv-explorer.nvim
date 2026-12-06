@@ -474,7 +474,7 @@ function M.get_target_paths()
 end
 
 function M.open_trash()
-  Trash.open_panel(state)
+  Trash.open_panel()
 end
 
 function M.execute()

@@ -73,6 +73,7 @@ opts = {
   persist_open = false,        -- 设 true 时在下次 Neovim 会话恢复上次的打开/关闭状态
   hidden = false,              -- 显示 dotfile（'.' 键切换）
   group_empty_dirs = true,     -- 单链目录合并
+  symlink_target = 'direct',   -- 文件树软链接指向：'direct'（一跳）| 'resolved'（最终位置）| false
   preview = true,              -- 不打开自动预览
   watch = true,                -- libuv fs_event 自动刷新
   select_move_down = true,     -- Tab 多选后自动将光标下移一行
@@ -411,6 +412,8 @@ test         ← 再一次
 | `VVExplorerMatch` | 过滤时模糊匹配命中的字符 | `Search` |
 | `VVExplorerChainSelected` | 折叠空目录链中 `<C-l>` / `<C-h>` 选中的层级 | `CurSearch` |
 | `VVExplorerDropTarget` | 拖拽经过时的落点目录行底色 | `PmenuSel` |
+| `VVExplorerSymlink` | 树中有效软链接行尾的 `→ target` 指向 | `Comment` |
+| `VVExplorerSymlinkBroken` | 树中失效/成环软链接的名称、图标与指向 | `DiagnosticError` |
 
 ## License
 
