@@ -292,6 +292,10 @@ icon_rules = {
 
 `scope`：`'file'` / `'directory'` / `'any'`（默认）。优先级：icon_rules > mini.icons > 内置默认
 
+### 外部选择器
+
+从树窗发起搜索时，在确认打开后调用 `require('vv-explorer').prepare_open()`。它撤销临时预览并返回可复用的主窗口 ID；当前不在树窗或没有可用主窗时返回 `nil`。取消搜索时无需调用
+
 ### 对外事件
 
 `]` / `[` 切根时广播此事件，供持有自己根路径的面板（vv-git 等）跟随 —— 这类面板在打开时就把根读进自己的状态，之后不再看 `getcwd()`，光靠 `sync_cwd_on_cd` 够不着它们：
@@ -425,6 +429,6 @@ MIT
 ./tests/run.sh [literal-filter]
 ```
 
-要求 Unix-like 系统、Neovim 0.12+、Git、POSIX shell 和已有的 `vv-utils.nvim` 源码；可用 `VV_UTILS`、`NVIM_BIN` 覆盖发现与可执行文件。完整套件还需要 `rg`、`fd` 及已有的 `vv-icons.nvim` / `vv-bufferline.nvim` 源码（可用 `VV_ICONS` / `VV_BUFFERLINE` 覆盖）。Bufferline 是集成 fixture，不是生产必需依赖。
+要求 Unix-like 系统、Neovim 0.12+、Git、POSIX shell 和已有的 `vv-utils.nvim` 源码；可用 `VV_UTILS`、`NVIM_BIN` 覆盖发现与可执行文件。完整套件还需要 `rg`、`fd` 及已有的 `vv-icons.nvim` / `vv-bufferline.nvim` 源码（可用 `VV_ICONS` / `VV_BUFFERLINE` 覆盖）。Bufferline 是集成 fixture，不是生产必需依赖
 
-共享入口使用隔离 child，不加载个人配置。依赖发现、CI 检出与隔离契约见 [共享测试说明](https://github.com/beixiyo/vv-utils.nvim/blob/main/dev/test/README.zh-CN.md)。Headless 不替代真实 TUI 验证；CI 需设置外层 job timeout。
+共享入口使用隔离 child，不加载个人配置。依赖发现、CI 检出与隔离契约见 [共享测试说明](https://github.com/beixiyo/vv-utils.nvim/blob/main/dev/test/README.zh-CN.md)。Headless 不替代真实 TUI 验证；CI 需设置外层 job timeout

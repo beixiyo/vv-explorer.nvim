@@ -172,6 +172,7 @@ M.suspend = Panel.suspend
 M.toggle = Panel.toggle
 M.reveal = Panel.reveal
 M.focus = Panel.focus
+M.prepare_open = Panel.prepare_open
 M.get_node_path = Panel.get_node_path
 M.get_target_paths = Panel.get_target_paths
 

@@ -1,5 +1,19 @@
 local T, child = dofile('tests/helpers.lua').new_set()
 
+T['外部选择器确认时复用目录属性窗，关闭树不撤销打开结果'] = function()
+  child.lua_func(function()
+    local F = dofile(vim.env.VV_TEST_REPO .. '/tests/fixtures/preview_session.lua')()
+    F.move('dir')
+    assert(vim.bo[F.shown()].buftype == 'nofile', '目录应显示属性页')
+    local win = F.explorer.prepare_open()
+    assert(win == F.main and F.shown() == F.base, '应结算预览并返回原编辑窗')
+    vim.api.nvim_set_current_win(win)
+    vim.cmd.edit(vim.fn.fnameescape(F.root .. '/C.txt'))
+    F.explorer.close()
+    assert(F.name() == 'C.txt' and vim.fn.winnr('$') == 1, '打开结果应保留且不额外分屏')
+  end)
+end
+
 T['真实 jk 与 q 关闭将连续文件预览还原到原文件及视图'] = function()
   child.lua([[F = dofile(vim.env.VV_TEST_REPO .. '/tests/fixtures/preview_session.lua')(); F.position('B.txt')]])
   child.type_keys('j')
@@ -311,7 +325,7 @@ T['关闭撤销 removed 预览不复活分组，确认其它文件也不顺手�
     vim.api.nvim_set_current_win(F.main)
     F.explorer.open()
     F.tree = vim.api.nvim_get_current_win()
-    -- 多窗场景显式聚焦目标编辑窗，再返回树，避免假设分屏遍历顺序。
+    -- 多窗场景显式聚焦目标编辑窗，再返回树，避免假设分屏遍历顺序
     vim.api.nvim_set_current_win(F.main)
     F.move('A.txt')
     F.position('C.txt')
@@ -339,7 +353,7 @@ for _, scenario in ipairs({ '正常恢复', '原 B 失效', '恢复写入失败'
         if win ~= F.main and win ~= F.tree then other = win end
       end
       assert(other, '前置：需要第二编辑窗口')
-      -- 只在另一个真实 split 显式打开 A，不能给主窗设置 removed 绕过 render 自动纳入分组。
+      -- 只在另一个真实 split 显式打开 A，不能给主窗设置 removed 绕过 render 自动纳入分组
       vim.api.nvim_set_current_win(other)
       vim.cmd.edit(vim.fn.fnameescape(F.root .. '/A.txt'))
       local a = vim.api.nvim_get_current_buf()

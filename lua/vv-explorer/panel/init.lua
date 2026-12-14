@@ -456,6 +456,16 @@ function M.focus()
   if M.is_open() and state then vim.api.nvim_set_current_win(state.win) end
 end
 
+---外部选择器确认后才结算预览，取消搜索时保留树和属性页
+---@return integer? win
+function M.prepare_open()
+  if not state or not M.is_open() or vim.api.nvim_get_current_win() ~= state.win then return end
+  local win = Preview.find_main_win(state.win, state)
+  if not win then return end
+  Preview.restore(state)
+  return win
+end
+
 function M.get_node_path()
   if not state then return nil end
   local node = Actions.node_under_cursor(state)

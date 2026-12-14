@@ -294,6 +294,10 @@ icon_rules = {
 
 `scope`: `'file'` / `'directory'` / `'any'` (default). Priority: icon_rules > mini.icons > built-in defaults
 
+### External pickers
+
+When accepting a search result from the tree window, call `require('vv-explorer').prepare_open()` to restore the temporary preview and get the main window ID. It returns `nil` outside the tree or if no main window is available. Do not call it on cancellation.
+
 ### Emitted event
 
 Changing the root with `]` / `[` broadcasts this event, so panels that hold their own root (vv-git and friends) can follow along — `sync_cwd_on_cd` alone cannot reach them, since they read their root once at open time rather than from `getcwd()`:
