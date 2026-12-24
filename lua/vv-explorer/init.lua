@@ -106,6 +106,10 @@ local function register_commands()
     force = true,
     desc = 'vv-explorer: execute file under cursor',
   })
+  vim.api.nvim_create_user_command('VVExplorerToggleImage', Panel.toggle_image_preview, {
+    force = true,
+    desc = 'vv-explorer: toggle SVG image/text preview mode',
+  })
 end
 
 ---@param mappings VVExplorerGlobalMappings|false
@@ -175,5 +179,6 @@ M.focus = Panel.focus
 M.prepare_open = Panel.prepare_open
 M.get_node_path = Panel.get_node_path
 M.get_target_paths = Panel.get_target_paths
+M.toggle_image_preview = Panel.toggle_image_preview
 
 return M

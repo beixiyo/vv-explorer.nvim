@@ -26,8 +26,7 @@ end
 ---@param path string
 ---@return VVFsFileInfo?
 function M.broken_symlink_info(path)
-  local clean = vim.fs.normalize(path)
-  if clean ~= '/' then clean = clean:gsub('/+$', '') end
+  local clean = require('vv-utils.path').norm(path)
   local lstat = uv.fs_lstat(clean)
   if not lstat or lstat.type ~= 'link' then return nil end
   if uv.fs_stat(clean) ~= nil then return nil end

@@ -1,5 +1,6 @@
 -- explorer 面板生命周期与运行时状态的持有者
 
+local Path = require('vv-utils.path')
 local Actions = require('vv-explorer.actions')
 local Config = require('vv-explorer.config')
 local Diagnostics = require('vv-explorer.diagnostics')
@@ -173,8 +174,7 @@ local function reveal_no_focus(file)
   if not state or not state.win or not vim.api.nvim_win_is_valid(state.win) then return end
 
   state._pending_reveal = file
-  local normalized = vim.fs.normalize(file)
-  local existing = state.path_to_row and state.path_to_row[normalized]
+  local existing = state.path_to_row and state.path_to_row[Path.norm(file)]
   if existing then
     state._pending_reveal = nil
     local current = vim.api.nvim_win_get_cursor(state.win)[1]
@@ -489,6 +489,10 @@ end
 
 function M.execute()
   if state then Actions.execute(state) end
+end
+
+function M.toggle_image_preview()
+  if state then Actions.toggle_image_preview(state) end
 end
 
 ---@class VVExplorerSuspendOpts

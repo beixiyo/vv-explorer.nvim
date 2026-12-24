@@ -8,7 +8,8 @@ local function apply_wrap_movement(state)
     local last = vim.api.nvim_buf_line_count(state.buf)
     if last <= 0 then return end
     local line = vim.api.nvim_win_get_cursor(state.win)[1]
-    local target = ((line - 1 + delta) % last + last) % last + 1
+    local step = delta * vim.v.count1
+    local target = ((line - 1 + step) % last + last) % last + 1
     vim.api.nvim_win_set_cursor(state.win, { target, 0 })
   end
 
@@ -23,6 +24,10 @@ local function apply_wrap_movement(state)
   end
 end
 
+local ACTION_DESCS = {
+  toggle_image_preview = 'toggle_svg_preview',
+}
+
 ---@param state table
 ---@param opts {mappings:table<string, string|false|fun(state:table)>, actions:table, close:fun()}
 function M.apply(state, opts)
@@ -31,7 +36,8 @@ function M.apply(state, opts)
   for lhs, action in pairs(opts.mappings) do
     if action then
       local is_function = type(action) == 'function'
-      local desc = is_function and 'vv-explorer: <fn>' or ('vv-explorer: ' .. action)
+      local label = is_function and '<fn>' or (ACTION_DESCS[action] or action)
+      local desc = 'vv-explorer: ' .. label
 
       vim.keymap.set('n', lhs, function()
         if is_function then return action(state) end

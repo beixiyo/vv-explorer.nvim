@@ -31,6 +31,14 @@ local M = {}
 ---@field max_entries integer 递归统计的 entry 上限，达到后显示为「至少」而不是最终值 @default 200000
 ---@field budget_ms integer 递归统计单片最长占用主线程的毫秒数 @default 8
 
+---@class VVExplorerImageConfig
+---@field enabled boolean 在支持 Kitty 图形协议占位符的终端（Kitty / Ghostty，含 tmux）渲染图片预览 @default true
+---@field max_size_mb number 自动渲染与转码的最大原始文件体积（MiB）；超出时只显示文件属性 @default 20
+---@field max_width integer|false 图片渲染的最大列数；`false` 表示不额外封顶，跟随主窗口可用宽度 @default false
+---@field max_height integer|false 图片渲染的最大行数；`false` 表示不额外封顶，跟随主窗口可用高度 @default false
+---@field zoom boolean|VVImageZoomConfig 点击预览图片时弹出 90% 居中放大浮窗；传表可配置 `min_scale`（默认 1.0=100%）、`max_scale`（默认 5.0=500%）、`ratio` 等，`false` 禁用
+--- @default true
+
 ---@class VVExplorerExecuteConfig
 ---@field enabled boolean 启用 `X` 执行光标文件 @default true
 ---@field confirm boolean 执行前弹分层确认浮窗（路径、命令与操作键分色显示） @default true
@@ -67,6 +75,7 @@ local M = {}
 ---@field diagnostics VVExplorerDiagnosticsConfig 输入可简写为布尔值，见 `VVExplorerOpts` @default { enabled = true }
 ---@field binary VVExplorerBinaryConfig @default { intercept = true, extensions = { ... } }
 ---@field directory_preview VVExplorerDirectoryPreviewConfig 目录属性预览；`enabled = false` 时光标停在目录上不改变主窗。输入可简写为布尔值，见 `VVExplorerOpts` @default { enabled = true, recursive = true, scan_on_demand = true, auto_scan_max_entries = 1000, max_entries = 200000, budget_ms = 8 }
+---@field image VVExplorerImageConfig 图片预览；不支持的终端或超出 `max_size_mb` 时静默退回二进制属性页。输入可简写为布尔值，见 `VVExplorerOpts` @default { enabled = true, max_size_mb = 20, max_width = false, max_height = false }
 ---@field execute VVExplorerExecuteConfig `X` 按文件类型执行光标文件。输入可简写为布尔值，见 `VVExplorerOpts` @default { enabled = true, confirm = true, opts = {} }
 ---@field trash VVExplorerTrashConfig 输入可简写为布尔值，见 `VVExplorerOpts` @default { enabled = true, max_items = 5000, warn_size_mb = 500, scan_on_open = true }
 ---@field clipboard VVExplorerClipboardConfig 跨 Neovim 实例共享的文件剪贴板 @default { conflict = 'prompt' }
@@ -81,7 +90,7 @@ local M = {}
 ---@field state? VVStateHandle 面板持久状态容器（打开意图、宽度）；缺省注册 `vv-explorer/panel`
 
 -- 输入类型：由 Config 派生，嵌套表各自 partial
--- git / diagnostics / directory_preview / execute / trash 额外接受布尔简写：
+-- git / diagnostics / directory_preview / image / execute / trash 额外接受布尔简写：
 --   false = 禁用（等价于 `{ enabled = false }`，其余字段取默认值）
 --   true  = 整表取默认值（与不写相同）
 ---@class (partial) VVExplorerFilterOpts: VVExplorerFilterConfig
@@ -90,6 +99,7 @@ local M = {}
 ---@class (partial) VVExplorerGlobalMappingsOpts: VVExplorerGlobalMappings
 ---@class (partial) VVExplorerBinaryOpts: VVExplorerBinaryConfig
 ---@class (partial) VVExplorerDirectoryPreviewOpts: VVExplorerDirectoryPreviewConfig
+---@class (partial) VVExplorerImageOpts: VVExplorerImageConfig
 ---@class (partial) VVExplorerExecuteOpts: VVExplorerExecuteConfig
 ---@class (partial) VVExplorerTrashOpts: VVExplorerTrashConfig
 ---@class (partial) VVExplorerClipboardOpts: VVExplorerClipboardConfig
@@ -99,6 +109,7 @@ local M = {}
 ---@field diagnostics? VVExplorerDiagnosticsOpts|boolean
 ---@field binary? VVExplorerBinaryOpts
 ---@field directory_preview? VVExplorerDirectoryPreviewOpts|boolean
+---@field image? VVExplorerImageOpts|boolean
 ---@field execute? VVExplorerExecuteOpts|boolean
 ---@field trash? VVExplorerTrashOpts|boolean
 ---@field clipboard? VVExplorerClipboardOpts
@@ -161,6 +172,13 @@ local defaults = {
     max_entries = 200000,
     budget_ms = 8,
   },
+  image = {
+    enabled = true,
+    max_size_mb = 20,
+    max_width = false,
+    max_height = false,
+    zoom = true,
+  },
   execute = {
     enabled = true,
     confirm = true,
@@ -210,6 +228,7 @@ local defaults = {
     ['<M-.>'] = 'toggle_hidden',
     ['I'] = 'toggle_gitignored',
     ['<M-i>'] = 'toggle_gitignored',
+    ['gi'] = 'toggle_image_preview',
     ['R'] = 'refresh',
     ['Y'] = 'yank_abs_path',
     [']'] = 'cd_to',
@@ -241,7 +260,7 @@ function M.is_valid_width(value)
 end
 
 -- 接受布尔简写的子表：false 禁用、true 取默认，归一化后一律为完整子表
-local SWITCHABLE_KEYS = { 'git', 'diagnostics', 'directory_preview', 'execute', 'trash' }
+local SWITCHABLE_KEYS = { 'git', 'diagnostics', 'directory_preview', 'image', 'execute', 'trash' }
 
 ---把用户输入合并为完整配置；只在 API 边界调用一次，返回值不与 defaults 共享引用
 ---@param opts? VVExplorerOpts
@@ -270,6 +289,29 @@ function M.resolve(opts)
   local symlink_target = config.symlink_target
   if symlink_target ~= 'direct' and symlink_target ~= 'resolved' and symlink_target ~= false then
     error("vv-explorer: symlink_target must be 'direct', 'resolved', or false")
+  end
+
+  if type(config.image.enabled) ~= 'boolean' then
+    error('vv-explorer: image.enabled must be a boolean')
+  end
+  if type(config.image.max_size_mb) ~= 'number' or config.image.max_size_mb <= 0 then
+    error('vv-explorer: image.max_size_mb must be a positive number')
+  end
+  if config.image.max_width ~= false and not M.is_valid_width(config.image.max_width) then
+    error('vv-explorer: image.max_width must be a positive integer or false')
+  end
+  if config.image.max_height ~= false and not M.is_valid_width(config.image.max_height) then
+    error('vv-explorer: image.max_height must be a positive integer or false')
+  end
+  if type(config.image.zoom) ~= 'boolean' and type(config.image.zoom) ~= 'table' then
+    error('vv-explorer: image.zoom must be a boolean or table')
+  end
+  if type(config.image.zoom) == 'table' then
+    local ok, err = pcall(require('vv-utils.image').zoom.resolve_config, config.image.zoom)
+    if not ok then
+      local detail = tostring(err):gsub('^.-vv%-utils%.image%.zoom:%s*', '')
+      error('vv-explorer: image.zoom: ' .. detail)
+    end
   end
 
   return config

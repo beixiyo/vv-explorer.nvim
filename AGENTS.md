@@ -11,7 +11,8 @@
 | `init.lua` | 公共 facade：文件预览、commit / discard 结算、面板生命周期 | actions、panel |
 | `main_win.lua` | 哪个窗口是编辑区（定位与历史） | **actions/navigation、init.lua** 直接用 |
 | `mount.lua` | 预览追踪、挂载与旧 buffer 清理，含 vv-bufferline 适配 | init、dir、main_win |
-| `info_buf.lua` | 属性视图的只读 scratch buffer | init（二进制）、dir |
+| `info_buf.lua` | 属性视图的只读 scratch buffer | init（二进制）、image、dir |
+| `image.lua` | 将单槽图片属性页对接到 `vv-utils.image` | init |
 | `dir.lua` | 目录统计的编排、取消与缓存 | init、watch |
 
 `main_win` 单独成模块是因为「哪个窗口接收文件」与预览无关——`<CR>` 打开文件、拖放落点、分屏都要先回答它。`mount` 单独成模块是因为 `init` 和 `dir` 都要挂载，留在 `init` 会形成 `init → dir → init` 的循环 require

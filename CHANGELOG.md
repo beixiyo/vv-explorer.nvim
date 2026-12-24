@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.0 - 2026-12-24
+
+### Added
+
+- 支持 Kitty 协议终端内联图片预览
+- 树内键位 `gi`、`VVExplorerToggleImage` 及 API `toggle_image_preview()`
+
+### Changed
+
+- 路径规范化
+
 ## 0.8.0 - 2026-12-15
 
 ### Added

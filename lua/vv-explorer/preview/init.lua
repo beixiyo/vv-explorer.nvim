@@ -1,3 +1,5 @@
+local Fs = require('vv-utils.fs')
+local Path = require('vv-utils.path')
 -- VSCode 风「单击预览」buffer 行为
 --   ① 树里光标移到文件 A → 主窗口自动打开 A 作为「动态预览」
 --   ② 光标继续移到文件 B → 删 A、打开 B（同一时刻最多一个动态预览）
@@ -20,25 +22,19 @@
 
 local Dir = require('vv-explorer.preview.dir')
 local FilePolicy = require('vv-explorer.file_policy')
-local Fs = require('vv-utils.fs')
+local FileProbe = require('vv-utils.fs.file_probe')
+local Image = require('vv-explorer.preview.image')
 local InfoBuf = require('vv-explorer.preview.info_buf')
 local MainWin = require('vv-explorer.preview.main_win')
 local Mount = require('vv-explorer.preview.mount')
+local UtilImage = require('vv-utils.image')
 
 local M = {}
-
-local IMAGE_EXTS = { png = true, jpg = true, jpeg = true, gif = true, webp = true, avif = true }
-
----@param path string
-local function is_image(path)
-  local ext = path:match('%.(%w+)$')
-  return ext and IMAGE_EXTS[ext:lower()] or false
-end
 
 -- state -> cancel fn（debounce timer 清理，state gc 后自动释放引用）
 M._cancel = setmetatable({}, { __mode = 'k' })
 
--- 子模块持有的状态与能力经 facade 转发，调用方不必知道内部划分。
+-- 子模块持有的状态与能力经 facade 转发，调用方不必知道内部划分
 -- 转发的是同一个 table 引用，不是拷贝
 M._preview = Mount.preview
 M._preview_win = Mount.preview_win
@@ -53,37 +49,52 @@ M.find_main_win = MainWin.find_main_win
 
 M.preview_dir = Dir.preview
 M.scan_dir = Dir.scan
+
 M.cancel_dir_scan = Dir.cancel_scan
 M.invalidate_dir_cache = Dir.invalidate_cache
 
 ---@param state table
 ---@param path string
 function M.preview_file(state, path)
-  local abs = vim.fs.normalize(vim.fn.fnamemodify(path, ':p'))
-  if abs ~= '/' then abs = abs:gsub('/+$', '') end
+  local abs = Path.norm(vim.fn.fnamemodify(path, ':p'))
 
   local broken_info = FilePolicy.broken_symlink_info(abs)
   if not broken_info and vim.fn.filereadable(path) == 0 then return end
   Dir.cancel_scan(state)
 
   local info = broken_info or FilePolicy.binary_info(abs, state.opts.binary)
+  local svg_meta
+  if not info
+    and state.image_view == true
+    and state.opts.image
+    and state.opts.image.enabled
+    and UtilImage.is_image_ext(abs)
+  then
+    svg_meta = UtilImage.inspect(abs)
+    if svg_meta then
+      info = FileProbe.inspect(abs)
+    end
+  end
+
   local main = MainWin.find_main_win(state.win, state)
   if not main then return end
   if not vim.api.nvim_win_is_valid(main) then return end
 
   local cur_buf = vim.api.nvim_win_get_buf(main)
-  local cur_buf_name = vim.fs.normalize(vim.api.nvim_buf_get_name(cur_buf))
-  if broken_info and InfoBuf.symlink_path(cur_buf) == abs then return end
-  if info and not broken_info and InfoBuf.binary_path(cur_buf) == abs then return end
-  if not info and cur_buf_name == abs then return end
+  local cur_buf_name = vim.api.nvim_buf_get_name(cur_buf)
+  local target_key = Path.key(abs)
+  if broken_info and Path.key(InfoBuf.symlink_path(cur_buf)) == target_key then return end
+  if info and not broken_info and Path.key(InfoBuf.binary_path(cur_buf)) == target_key then return end
+  if not info and not InfoBuf.is_info(cur_buf) and Path.key(cur_buf_name) == target_key then return end
 
   local target
+  local image_meta
   local is_fixed = false
   local was_listed = false
   if broken_info then
     target = InfoBuf.create_symlink(broken_info, path, abs)
   elseif info then
-    target = InfoBuf.create_binary(info, path, abs)
+    target, image_meta = Image.create_info_buf(info, path, abs, svg_meta)
   else
     -- 用 bufadd + bufload，保留焦点在树窗口；窗口换 buf 不动焦点
     target = vim.fn.bufadd(path)
@@ -100,10 +111,15 @@ function M.preview_file(state, path)
     was_listed = was_listed,
     scratch = info ~= nil,
     after_mount = function()
+      Image.clear(state)
+      if info and not broken_info and image_meta then
+        Image.attach_preview(state, main, target, info, path, abs, image_meta)
+      end
+
       -- nvim_win_set_buf 会触发 BufWinEnter 但不触发 BufEnter；
-      -- 仅对图片文件补发 BufLeave/BufWinEnter 以确保 image.nvim 正常工作，
-      -- 普通文件不补发，避免触发 LSP attach / auto-save 等重操作
-      if is_image(abs) or is_image(cur_buf_name) then
+      -- 仅对放行给外部插件（如 binary.extensions.png = false + image.nvim）的图片文件
+      -- 补发 BufLeave/BufWinEnter，普通文件不补发以避免触发 LSP attach / auto-save 等重操作
+      if not info and (UtilImage.is_image_ext(abs) or UtilImage.is_image_ext(cur_buf_name)) then
         pcall(vim.api.nvim_win_call, main, function()
           if vim.api.nvim_buf_is_valid(cur_buf) then
             vim.api.nvim_exec_autocmds('BufLeave', { buffer = cur_buf })
@@ -185,27 +201,29 @@ end
 function M.discard(state)
   if M._cancel[state] then M._cancel[state]() end
   Dir.cancel_scan(state)
+  Image.clear(state)
   evict_info(state)
   Mount.drop(state, Mount.preview[state], Mount.preview_win[state])
   Mount.reset(state)
 end
 
--- 撤销未确认的会话，只恢复仍由自己掌控的原窗口；外部 edit / 已修改内容不抢回。
+-- 撤销未确认的会话，只恢复仍由自己掌控的原窗口；外部 edit / 已修改内容不抢回
 ---@param state table
 function M.restore(state)
   local session = Mount.session[state]
   local dynamic, dynamic_win = Mount.preview[state], Mount.preview_win[state]
   Dir.cancel_scan(state)
+  Image.clear(state)
   if M._cancel[state] then M._cancel[state]() end
   Mount.reset(state)
 
   restore_session_window(state, session)
   -- clear_preview 会同步刷新 bufferline；必须先换走悬停内容，否则已 listed 的
-  -- 跨分屏预览会在 preview 标记撤销后被当成当前固定标签纳入原窗口。
+  -- 跨分屏预览会在 preview 标记撤销后被当成当前固定标签纳入原窗口
   Mount.drop(state, dynamic, dynamic_win)
 end
 
--- 保留属性页专用入口；面板关闭使用完整的会话结算。
+-- 保留属性页专用入口；面板关闭使用完整的会话结算
 ---@param state table
 function M.discard_info_preview(state)
   local buf = Mount.preview[state]
@@ -239,6 +257,7 @@ function M.commit(state, win)
 
   -- 陈旧预览（指向另一个 buffer）→ 丢弃，绝不升级
   if pv and pv ~= committed then
+    Image.clear(state)
     evict_info(state)
     Mount.drop(state, pv, Mount.preview_win[state])
   end
@@ -252,8 +271,7 @@ function M.commit(state, win)
   Mount.reset(state)
 end
 
--- path_set 的 key 由 crud.cleanup_deleted_bufs 用 Fs.realpath 解析为真实路径并去尾斜杠；
--- 这里把预览 buffer name 同样 normalize + 去尾斜杠后比对，口径一致才不会漏命中
+-- 删除列表可能包含逻辑路径和真实路径，匹配时保留符号链接的删除语义
 ---@param state table
 ---@param path_set table<string, boolean>
 function M.clear_if_deleted(state, path_set)
@@ -263,11 +281,15 @@ function M.clear_if_deleted(state, path_set)
   if not buf or not vim.api.nvim_buf_is_valid(buf) then return end
   local raw = InfoBuf.source_path(buf) or vim.api.nvim_buf_get_name(buf)
   if raw == '' then return end
-  local name = Fs.realpath(raw):gsub('/+$', '')
-  if path_set[name] then
-    evict_info(state)
-    Mount.clear_bufferline(Mount.preview_win[state], buf, false)
-    Mount.reset(state)
+  local key = Fs.real_key(raw)
+  for item in pairs(path_set) do
+    if Path.key(item) == key then
+      Image.clear(state)
+      evict_info(state)
+      Mount.clear_bufferline(Mount.preview_win[state], buf, false)
+      Mount.reset(state)
+      break
+    end
   end
 end
 
@@ -317,8 +339,8 @@ function M.attach(state)
     local idle = last_move_ms == nil or now - last_move_ms > debounce_ms
     last_move_ms = now
     sequence = sequence + 1
-    -- 与 vv-git 相同：普通单步立即，快速连续移动才尾沿防抖。
-    -- 序号同时拦住已从 uv timer 排进 schedule 队列的旧回调。
+    -- 与 vv-git 相同：普通单步立即，快速连续移动才尾沿防抖
+    -- 序号同时拦住已从 uv timer 排进 schedule 队列的旧回调
     if debounce_ms > 0 and not idle then
       if not debounced then
         debounced, cancel_timer = require('vv-utils.timer').debounce(function(request)
@@ -336,6 +358,8 @@ function M.attach(state)
     buffer = state.buf,
     callback = callback,
   })
+
+  Image.attach_events(state)
 
   -- BufModifiedSet 在 0.13 中被移除，原因是它只在 redraw 时对当前 buffer 触发，
   -- 导致 :wa 写入非当前 buffer 时事件延迟/丢失。0.13 改用 OptionSet modified，
@@ -370,6 +394,7 @@ end
 ---@param state table
 function M.detach(state)
   pcall(vim.api.nvim_del_augroup_by_name, 'vv-explorer.preview.' .. state.buf)
+  Image.clear(state)
   Mount.clear_bufferline(Mount.preview_win[state], Mount.preview[state], false)
   Mount.reset(state)
   if M._cancel[state] then
