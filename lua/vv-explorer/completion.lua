@@ -1,3 +1,4 @@
+local Path = require('vv-utils.path')
 -- filter prompt 的路径候选
 --
 -- 复用 explorer 已构建且遵守当前 hidden/ignored/custom 策略的索引，不重新扫描磁盘
@@ -32,7 +33,7 @@ function M.descriptor(state)
           cursor = context.cursor[2],
           max_items = defaults.max_items,
           is_directory = function(relative)
-            local absolute = vim.fs.joinpath(state.root.path, relative)
+            local absolute = Path.join(state.root.path, relative)
             return current.is_dir_map and current.is_dir_map[absolute] == true
           end,
         })

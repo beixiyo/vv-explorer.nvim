@@ -1,3 +1,4 @@
+local Path = require('vv-utils.path')
 -- 目录属性预览：浅层信息同步给出，总大小与文件数交给分片递归异步补算
 --
 -- 递归统计的成本与目录下的 inode 总数成正比，因此它必须满足三件事：
@@ -9,6 +10,7 @@ local DirFormat = require('vv-utils.fs.dir_format')
 local DirScan = require('vv-utils.fs.dir_scan')
 local Keys = require('vv-utils.keys')
 local InfoBuf = require('vv-explorer.preview.info_buf')
+local Image = require('vv-explorer.preview.image')
 local MainWin = require('vv-explorer.preview.main_win')
 local Mount = require('vv-explorer.preview.mount')
 
@@ -114,8 +116,7 @@ function M.preview(state, path)
   local config = state.opts.directory_preview
   if not config.enabled then return end
 
-  local abs = vim.fs.normalize(vim.fn.fnamemodify(path, ':p'))
-  if abs ~= '/' then abs = abs:gsub('/+$', '') end
+  local abs = Path.norm(vim.fn.fnamemodify(path, ':p'))
   local main = MainWin.find_main_win(state.win, state)
   if not main then return end
   if not vim.api.nvim_win_is_valid(main) then return end
@@ -149,6 +150,7 @@ function M.preview(state, path)
     scratch = true,
   })
   if not mounted then return end
+  Image.clear(state)
 
   if cached or not config.recursive or not shallow.readable then return end
   if not config.scan_on_demand then
@@ -165,8 +167,7 @@ function M.scan(state, path)
   local config = state.opts.directory_preview
   if not config.enabled or not config.recursive then return end
 
-  local abs = vim.fs.normalize(vim.fn.fnamemodify(path, ':p'))
-  if abs ~= '/' then abs = abs:gsub('/+$', '') end
+  local abs = Path.norm(vim.fn.fnamemodify(path, ':p'))
   local main = MainWin.find_main_win(state.win, state)
   if not main or not vim.api.nvim_win_is_valid(main) then return end
 

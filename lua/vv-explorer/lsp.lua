@@ -2,6 +2,7 @@
 --
 -- 协议请求与 WorkspaceEdit 安全应用来自 vv-utils；本模块只保留 explorer 的
 -- 异步超时回调和通知方式
+local Fs = require('vv-utils.fs')
 local FileOperations = require('vv-utils.lsp.file_operations')
 local WorkspaceEdit = require('vv-utils.lsp.workspace_edit')
 
@@ -34,7 +35,7 @@ local function collect_targets(transaction, listed_unloaded)
   local targets = {}
   for _, state in pairs(transaction.states or {}) do
     targets[#targets + 1] = {
-      bufnr = state.bufnr or vim.uri_to_bufnr(state.uri),
+      bufnr = state.bufnr or vim.fn.bufadd(state.path),
       temporary = state.bufnr == nil,
       listed_unloaded = listed_unloaded[state.uri] == true,
       lines = state.lines,
@@ -74,10 +75,10 @@ end
 local function has_buffer_named(path)
   -- resolve 与 WorkspaceEdit 的 find_loaded_buffer 保持一致：LSP 返回的 URI 可能经过符号链接，
   -- 而 Neovim 的 buffer 名是解析后的真实路径
-  local resolved = vim.fn.resolve(path)
+  local resolved = Fs.real_key(path)
   for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
     local name = vim.api.nvim_buf_get_name(bufnr)
-    if name ~= '' and vim.fn.resolve(name) == resolved then return true end
+    if name ~= '' and Fs.real_key(name) == resolved then return true end
   end
   return false
 end
@@ -112,7 +113,7 @@ end
 
 ---保存单个目标；返回是否成功
 ---
----失败的理由都宁可少存也不冒险覆盖：只读文件、磁盘已被外部改过、已加载的 buffer 本就落后于磁盘。
+---失败的理由都宁可少存也不冒险覆盖：只读文件、磁盘已被外部改过、已加载的 buffer 本就落后于磁盘
 ---
 ---一律用 `write!`。LSP 编辑使 buffer 处于已修改状态，而 Fs.sync_buffers 从不重读已修改的 buffer，
 ---改名带来的 notedited 仍在，普通 `:write` 会 E13；没改名的 buffer 用普通 `:write` 则会在文件只是被

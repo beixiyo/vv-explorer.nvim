@@ -1,3 +1,4 @@
+local Path = require('vv-utils.path')
 -- 文件传输计划与执行的业务编排
 
 local Paths = require('vv-explorer.transfer.paths')
@@ -37,7 +38,7 @@ function M.plan(paths, destination_dir, mode)
 
   ---@param source string
   local function plan_source(source)
-    local destination = vim.fs.joinpath(destination_dir, vim.fs.basename(source))
+    local destination = Path.resolve(destination_dir, vim.fs.basename(source))
     local destination_path = Paths.operation_path(destination)
     -- A symlink source is copied as a link by Fs.copy, so its target is not a
     -- recursive source subtree.  Use the lexical link path for this check;
@@ -46,10 +47,10 @@ function M.plan(paths, destination_dir, mode)
 
     if Paths.under(destination_identity, source_identity) then
       plan.failed[#plan.failed + 1] = 'skip: ' .. source .. ' → inside itself'
-    elseif destinations[destination_path] then
+    elseif destinations[Path.key(destination_path)] then
       plan.failed[#plan.failed + 1] = 'skip: multiple sources target ' .. destination
     else
-      destinations[destination_path] = true
+      destinations[Path.key(destination_path)] = true
       local source_snapshot = Snapshot.snapshot(source)
       if source_snapshot.error then
         plan.failed[#plan.failed + 1] = 'could not snapshot source: ' .. source_snapshot.error
@@ -77,10 +78,10 @@ function M.plan(paths, destination_dir, mode)
   end
 
   -- cut 时目录及其子项同批出现：只移动目录。子项若也执行，会向 LSP 发出互相矛盾的 rename，
-  -- 且目录移走后子项的源快照必然失效。
+  -- 且目录移走后子项的源快照必然失效
   --
   -- 由外向内处理：只有祖先「已成为条目」，子项才算被覆盖——祖先在规划阶段就失败（如粘进自身）时，
-  -- 子项仍应独立执行；先处理外层也保证子项挂到最外层祖先，而不是中间层。
+  -- 子项仍应独立执行；先处理外层也保证子项挂到最外层祖先，而不是中间层
   -- 祖先是符号链接时不覆盖：移动链接不会带走它指向的目录里的内容
   local ordered = {}
   for index, raw_source in ipairs(paths) do
@@ -102,7 +103,7 @@ function M.plan(paths, destination_dir, mode)
     local container
     if mode == 'cut' then
       for _, entry_source in ipairs(entry_sources) do
-        if entry_source ~= item.source and Paths.under(item.source, entry_source)
+        if Path.key(entry_source) ~= Path.key(item.source) and Paths.under(item.source, entry_source)
           and not Paths.is_symlink(entry_source)
         then
           container = entry_source
@@ -201,7 +202,7 @@ local function prepare_entry(plan, policy, entry, reserved, result)
         result.failed[#result.failed + 1] = tostring(candidate)
         return nil
       end
-      reserved[candidate] = true
+      reserved[Path.key(candidate)] = true
       if plan.mode == 'cut' then Paths.close_stale_buffers(candidate) end
       local reserve_ok, candidate_reservation = pcall(
         Reservation.reserve, candidate, source_root and source_root.type == 'directory'
@@ -224,7 +225,7 @@ local function prepare_entry(plan, policy, entry, reserved, result)
     end
 
     destination = reserved_destination
-    logical_destination = vim.fs.joinpath(plan.destination_dir, vim.fs.basename(destination))
+    logical_destination = Path.join(plan.destination_dir, vim.fs.basename(destination))
     local candidate_path_ok, candidate_path_error = Paths.check_operation_path(
       logical_destination, destination
     )
@@ -311,7 +312,7 @@ end
 
 ---先预留全部条目，cut 在整批落盘前后各触发一次 hooks；用于需要异步等待外部系统（如 LSP）的场景
 ---
----整批一起交给外部系统，才能合并成一个请求；代价是等待期间所有目标都处于预留状态。
+---整批一起交给外部系统，才能合并成一个请求；代价是等待期间所有目标都处于预留状态
 ---调用方负责防止并发调用和 UI 过期回写。on_done 恒被异步调用一次
 ---@param plan VVExplorerTransferPlan
 ---@param policy 'overwrite'|'increment'

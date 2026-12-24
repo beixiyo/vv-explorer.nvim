@@ -7,12 +7,9 @@ local Policy = require('vv-explorer.filter.policy')
 
 local M = {}
 
-local function norm(p) return vim.fs.normalize(p) end
-
-local function join(a, b)
-  if a:sub(-1) == '/' then return norm(a .. b) end
-  return norm(a .. '/' .. b)
-end
+local Path = require('vv-utils.path')
+local norm = Path.norm
+local join = Path.resolve
 
 ---@param parent table?
 ---@param name string
@@ -187,25 +184,28 @@ function M.flatten(root, opts)
   return rows
 end
 
+local function find_child(node, part)
+  if not node.children then return nil end
+  if node.children[part] then return node.children[part] end
+  -- 只在原名未命中时检查大小写别名，不能把节点名或实际操作路径改为小写
+  local key = Path.key(Path.resolve(node.path, part))
+  for _, child in pairs(node.children) do
+    if Path.key(child.path) == key then return child end
+  end
+end
+
 ---@param root table
 ---@param target_path string  展开 target 的所有父目录使其可见
 ---@return boolean ok
 function M.expand_to(root, target_path)
-  target_path = norm(target_path)
-  -- 真正的前缀判断：string.find(plain) 是「任意位置子串匹配」，会把路径里碰巧
-  -- 内嵌了 root.path 的无关文件（如 /tmp<root.path>/x）误判为后代，导致 rel 错位
-  -- root 为文件系统根 '/' 时不能再补尾斜杠（否则前缀变 '//'，任何后代都判失败）
-  local prefix = root.path == '/' and '/' or (root.path .. '/')
-  if target_path ~= root.path and target_path:sub(1, #prefix) ~= prefix then
-    return false
-  end
-  if target_path == root.path then return true end
-  local rel = target_path:sub(#prefix + 1)
+  local rel = Path.relative(root.path, target_path)
+  if not rel then return false end
+  if rel == '.' then return true end
   local parts = vim.split(rel, '/', { plain = true })
   local node = root
   for i, part in ipairs(parts) do
     M.ensure_scanned(node)
-    local child = node.children and node.children[part]
+    local child = find_child(node, part)
     if not child then return false end
     if i < #parts and child.is_dir then child.open = true end
     node = child
@@ -217,16 +217,12 @@ end
 ---@param path string
 ---@return table?
 function M.find(root, path)
-  path = norm(path)
-  if path == root.path then return root end
-  -- root 为 '/' 时折叠尾斜杠，否则前缀变 '//'，所有后代都误判不在 root 下
-  local prefix = root.path == '/' and '/' or (root.path .. '/')
-  if path:sub(1, #prefix) ~= prefix then return nil end
-  local rel = path:sub(#prefix + 1)
+  local rel = Path.relative(root.path, path)
+  if not rel then return nil end
+  if rel == '.' then return root end
   local node = root
   for _, part in ipairs(vim.split(rel, '/', { plain = true })) do
-    if not node.children then return nil end
-    node = node.children[part]
+    node = find_child(node, part)
     if not node then return nil end
   end
   return node

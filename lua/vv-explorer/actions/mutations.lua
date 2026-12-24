@@ -1,3 +1,4 @@
+local Path = require('vv-utils.path')
 -- 文件系统 mutation：创建、删除与 LSP 感知的重命名
 
 local Tree = require('vv-explorer.tree')
@@ -45,7 +46,7 @@ local function same_stat(first, second)
 end
 
 local function path_snapshot(path)
-  local absolute = vim.fs.normalize(vim.fn.fnamemodify(path, ':p'))
+  local absolute = Path.resolve(Path.get_cwd(), path)
   return {
     path = absolute,
     stat = stat_snapshot(absolute),
@@ -91,11 +92,11 @@ function M.attach(Actions, H, context)
         local raw = vim.api.nvim_buf_get_name(buf)
         if raw == '' then goto continue end
 
-        local name = vim.fs.normalize(raw):gsub('/+$', '')
+        local name = Path.norm(raw)
         local deleted = deleted_paths[name]
         if not deleted then
           for path in pairs(deleted_paths) do
-            if name:sub(1, #path + 1) == path .. '/' then
+            if Path.relative(path, name) then
               deleted = true
               break
             end
@@ -147,8 +148,8 @@ function M.attach(Actions, H, context)
     }, function(name)
       if not name or name == '' then return end
 
-      local is_dir = name:sub(-1) == '/'
-      local target = vim.fs.normalize(base .. '/' .. name:gsub('/$', ''))
+    local is_dir = name:sub(-1) == '/' or (vim.fn.has('win32') == 1 and name:sub(-1) == '\\')
+    local target = Path.resolve(base, name)
       local ok, err = pcall(function()
         if is_dir then
           Fs.mkdir_p(target)
@@ -213,10 +214,10 @@ function M.attach(Actions, H, context)
       local resolved = {}
       local lexical = {}
       for _, snapshot in ipairs(snapshots) do
-        resolved[snapshot.path] = Fs.realpath(snapshot.path):gsub('/+$', '')
+        resolved[snapshot.path] = Fs.realpath(snapshot.path)
         -- 软链接被删后，预览属性页记录的原始路径在 Fs.realpath 下只会解析到父目录 + 链接名，
         -- 与删前解析出的目标路径不同；同时记录链接自身的父解析路径，确保属性页能被撤下
-        lexical[snapshot.path] = Paths.operation_path(snapshot.path):gsub('/+$', '')
+        lexical[snapshot.path] = Paths.operation_path(snapshot.path)
       end
 
       ---@param deleted string[]
@@ -293,7 +294,7 @@ function M.attach(Actions, H, context)
     vim.ui.input({ prompt = 'Rename: ', default = node.name }, function(new_name)
       if not new_name or new_name == '' or new_name == node.name then return end
 
-      local new_path = vim.fs.normalize(vim.fs.dirname(old_path) .. '/' .. new_name)
+      local new_path = Path.resolve(vim.fs.dirname(old_path), new_name)
       -- 目标上的过期 buffer 会污染 LSP 并让 sync_buffers 改名失败，发请求与改名前先关掉（见 Paths.close_stale_buffers）
       Paths.close_stale_buffers(new_path)
       local timeout_ms = state.opts.lsp_rename_timeout_ms

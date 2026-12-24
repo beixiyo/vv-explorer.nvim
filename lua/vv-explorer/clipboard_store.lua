@@ -1,3 +1,4 @@
+local Path = require('vv-utils.path')
 -- 跨 Neovim 实例的文件剪贴板存储：验证并原子替换完整记录
 
 local State = require('vv-utils.state')
@@ -22,12 +23,10 @@ local function normalize_paths(paths)
 
   for _, path in ipairs(paths or {}) do
     if type(path) == 'string' and path ~= '' then
-      local normalized = vim.fs.normalize(vim.fn.fnamemodify(path, ':p'))
-      if normalized ~= '/' and not (vim.fn.has('win32') == 1 and normalized:match('^%a:[/]$')) then
-        normalized = normalized:gsub('/+$', '')
-      end
-      if normalized ~= '' and not seen[normalized] then
-        seen[normalized] = true
+      local normalized = Path.norm(vim.fn.fnamemodify(path, ':p'))
+      local key = Path.key(normalized)
+      if normalized ~= '' and not seen[key] then
+        seen[key] = true
         result[#result + 1] = normalized
       end
     end

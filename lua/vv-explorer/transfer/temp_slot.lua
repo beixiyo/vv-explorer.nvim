@@ -1,3 +1,4 @@
+local Path = require('vv-utils.path')
 -- 文件传输的独占临时容器
 
 local Fs = require('vv-utils.fs')
@@ -60,12 +61,12 @@ end
 ---@param kind string
 ---@return table
 function M.create(path, kind)
-  path = vim.fs.normalize(path)
+  path = Path.norm(path)
   local parent = vim.fs.dirname(path)
   local basename = vim.fs.basename(path)
   Fs.mkdir_p(parent)
 
-  local template = vim.fs.joinpath(parent, ('.%s.vv-explorer-%s-XXXXXX'):format(basename, kind))
+  local template = Path.join(parent, ('.%s.vv-explorer-%s-XXXXXX'):format(basename, kind))
   local container, create_error = uv.fs_mkdtemp(template)
   if not container then
     error('unable to create private temp container beside ' .. path .. ': ' .. tostring(create_error))
@@ -85,8 +86,8 @@ function M.create(path, kind)
 
   return setmetatable({
     container = container,
-    payload = vim.fs.joinpath(container, PAYLOAD_NAME),
-    disposal = vim.fs.joinpath(container, DISPOSAL_NAME),
+    payload = Path.join(container, PAYLOAD_NAME),
+    disposal = Path.join(container, DISPOSAL_NAME),
     identity = identity,
     expected = nil,
   }, Slot)

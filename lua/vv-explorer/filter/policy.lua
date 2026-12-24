@@ -25,24 +25,8 @@ function M.compile_custom(globs)
   end
 end
 
----@param path string
----@return string
-local function normalized(path)
-  local result = vim.fs.normalize(path):gsub('\\', '/')
-  if result == '/' or result:match('^%a:/$') then return result end
-  result = result:gsub('/+$', '')
-  return result
-end
-
----@param path string
----@param cwd string
----@return string?
-local function relative_to(path, cwd)
-  if path == cwd then return '' end
-  local prefix = cwd:sub(-1) == '/' and cwd or (cwd .. '/')
-  if path:sub(1, #prefix) ~= prefix then return nil end
-  return path:sub(#prefix + 1)
-end
+local Path = require('vv-utils.path')
+local normalized = Path.norm
 
 ---@param tracked table<string, boolean>
 ---@param path string
@@ -50,7 +34,7 @@ end
 local function mark_tracked_ancestors(tracked, path, cwd)
   local current = path
   while current ~= cwd and #current > #cwd do
-    tracked[current] = true
+    tracked[Path.key(current)] = true
     local parent = vim.fs.dirname(current)
     if parent == current then break end
     current = normalized(parent)
@@ -66,9 +50,9 @@ end
 local function is_visible(relative, cwd, opts, tracked, custom)
   local current = cwd
   for name in relative:gmatch('[^/]+') do
-    current = normalized(vim.fs.joinpath(current, name))
+    current = Path.resolve(current, name)
     if custom and custom(name) then return false end
-    if not opts.hidden and name:sub(1, 1) == '.' and not tracked[current] then return false end
+    if not opts.hidden and name:sub(1, 1) == '.' and not tracked[Path.key(current)] then return false end
   end
   return true
 end
@@ -92,8 +76,8 @@ function M.apply(cwd, entries, opts)
 
   for _, entry in ipairs(entries) do
     local path = normalized(entry.path)
-    local relative = relative_to(path, cwd)
-    if relative and relative ~= '' and is_visible(relative, cwd, opts, tracked, custom) then
+    local relative = Path.relative(cwd, path)
+    if relative and relative ~= '.' and is_visible(relative, cwd, opts, tracked, custom) then
       included[path] = true
       if entry.directory then is_dir_map[path] = true end
 

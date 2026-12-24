@@ -1,3 +1,4 @@
+local Path = require('vv-utils.path')
 -- 永久删除的在途任务：多个目标顺序分片异步删除，删除期间被删项图标槽显示 loading
 --
 -- 同步递归删除大目录会冻结 UI，这里逐个目标调用 vv-utils.fs.delete_async（单个目标内部按时间片让出）
@@ -20,7 +21,7 @@ local LOADING_DELAY_MS = 150
 ---@param ancestor string
 ---@return boolean
 local function is_within(path, ancestor)
-  return path == ancestor or path:sub(1, #ancestor + 1) == ancestor .. '/'
+  return Path.relative(ancestor, path) ~= nil
 end
 
 --- 与在途删除重叠（相同、祖先或后代）的第一个目标

@@ -1,3 +1,4 @@
+local Path = require('vv-utils.path')
 -- 纯过滤模式元数据与路径匹配
 
 local Glob = require('vv-utils.glob')
@@ -32,9 +33,8 @@ end
 ---@return string[]
 function M.build_rels(index, cwd)
   local rels = {}
-  local prefix_length = #cwd + 2
   for position, path in ipairs(index) do
-    rels[position] = path:sub(prefix_length)
+    rels[position] = Path.relative(cwd, path) or path
   end
   return rels
 end
@@ -295,7 +295,7 @@ function M.match(index, rels, cwd, query, mode, max_results)
 
   local absolute = {}
   for index_position, rel in ipairs(result.matched) do
-    absolute[index_position] = cwd .. '/' .. rel
+    absolute[index_position] = Path.resolve(cwd, rel)
   end
   return {
     abs = absolute,

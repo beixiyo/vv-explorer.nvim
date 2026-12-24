@@ -1,5 +1,6 @@
 -- actions 子模块间共享的辅助函数
 
+local Path = require('vv-utils.path')
 local Render = require('vv-explorer.render')
 local Tree = require('vv-explorer.tree')
 local FilePolicy = require('vv-explorer.file_policy')
@@ -20,34 +21,22 @@ local H = {}
 ---@return string in_tree_path  无法映射时回退 normalize(file)
 function H.to_tree_path(state, file)
   local root = state.root
-  if not root then return vim.fs.normalize(file) end
+  if not root then return Path.norm(file) end
 
   local file_real = Fs.realpath(file)
   local root_real = Fs.realpath(root.path)
 
-  -- 前缀判断：base 为 '/' 时折叠尾斜杠，否则前缀变 '//'，任何后代都误判不在 root 下
-  local function under(base, p)
-    if p == base then return true end
-    local pre = base == '/' and '/' or (base .. '/')
-    return p:sub(1, #pre) == pre
-  end
-
-  -- 已在 root 之下（普通路径）→ 直接用规范化形，走 expand_to 原逻辑
-  local norm = vim.fs.normalize(file)
-  if under(root.path, norm) then
-    return norm
-  end
-  if under(root_real, file_real) then
-    -- 真实路径在 root 之下：用真实路径（expand_to 会自行 normalize）
-    return file_real
-  end
+  local norm = Path.norm(file)
+  if Path.relative(root.path, norm) then return norm end
+  local relative = Path.relative(root_real, file_real)
+  if relative then return Path.resolve(root.path, relative) end
 
   -- 真实路径在 root 之外：找出树内某节点其真实路径是 file_real 的前缀
   local best
   local function visit(node)
     if not node.is_dir then return end
     local nr = Fs.realpath(node.path)
-    if under(nr, file_real) then
+    if Path.relative(nr, file_real) then
       -- 选最长前缀（最深匹配），拼接剩余段后构造树内路径
       if not best or #Fs.realpath(best.path) < #nr then best = node end
     end
@@ -57,8 +46,8 @@ function H.to_tree_path(state, file)
 
   if best then
     local nr = Fs.realpath(best.path)
-    local rest = file_real:sub(#nr + 1) -- 以 / 开头或为空
-    return vim.fs.normalize(best.path .. rest)
+    local rest = Path.relative(nr, file_real)
+    if rest then return Path.resolve(best.path, rest) end
   end
 
   return norm
@@ -75,7 +64,7 @@ end
 
 -- 在 state.path_to_row 中为 file 找到目标行号（用于 reveal / follow_file 定位光标）
 --
--- 难点：`path_to_row` 的 key 是树节点路径（`vim.fs.normalize`，**不解析符号链接**），
+-- 难点：`path_to_row` 的 key 是树节点路径（`Path.norm`，**不解析符号链接**），
 -- 而 follow/reveal 传入的 file 多来自 `nvim_buf_get_name`（Vim 已把符号链接**解析**成
 -- 真实路径）。symlink 场景下两者字符串不等 → 直查 miss → 需在真实路径空间比对
 --
@@ -86,10 +75,7 @@ end
 --     避免「隐藏/被过滤的文件落在某可见祖先行 → 光标强制跳到别处」（group_empty_dirs
 --     已把链上每个目录都写进 path_to_row，故合并目录仍走直查命中，无需回溯）
 --
--- 策略（先快后慢，无 symlink 时零额外开销）：
---   1. 直查 normalize(file)；命中即返回（覆盖绝大多数普通路径）
---   2. miss → 把 file 解析为真实路径，并把每个 path_to_row key 也解析为真实路径后比对
---      仅在直查失败时才做这趟解析扫描，不拖累常规渲染/移动
+-- 精确命中保留树中大小写和符号链接；仅在未命中时比较路径键，再查真实路径
 ---@param state table
 ---@param file string
 ---@param strict? boolean  true 时只匹配 file 自身，不回溯祖先（reveal/follow 用）
@@ -98,49 +84,35 @@ function H.find_row(state, file, strict)
   local map = state.path_to_row
   if not map then return nil end
 
-  -- 1) 快路径：普通路径两侧口径一致，直接命中
-  local p = vim.fs.normalize(file)
-  if strict then
-    if map[p] then return map[p] end
-  else
-    while p ~= '' do
-      local l = map[p]
-      if l then return l end
-      local parent = vim.fs.dirname(p)
-      if parent == p then break end
-      p = parent
+  local normalized = Path.norm(file)
+  if map[normalized] then return map[normalized] end
+
+  -- path_to_row 还要提供实际操作路径，不能把原始 key 换成小写
+  local function lookup(key_for, target)
+    local rows = {}
+    for original, row in pairs(map) do
+      local key = key_for(original)
+      if not rows[key] or #original < rows[key].length then
+        rows[key] = { lnum = row, length = #original }
+      end
+    end
+
+    local current = key_for(target)
+    while current ~= '' do
+      if rows[current] then return rows[current].lnum end
+      if strict or Path.is_root(current) then break end
+      local parent = vim.fs.dirname(current)
+      if parent == current then break end
+      current = parent
     end
   end
 
-  -- 无 symlink（真实路径与规范化路径一致）时，慢路径不可能比快路径多命中，直接收工
-  local rp = Fs.realpath(file)
-  if strict and rp == p then return nil end
-
-  -- 2) 慢路径：symlink 解析后在真实路径空间比对
-  -- 预解析所有 key 的真实路径（一次扫描），再用 file 真实路径（strict 仅自身 / 否则逐级祖先）命中
-  local real_to_row = {}
-  for key, l in pairs(map) do
-    local rk = Fs.realpath(key)
-    -- 多个 symlink 指向同一真实路径时，保留较短 key（更接近根，定位更稳定）
-    if not real_to_row[rk] or #key < #real_to_row[rk].key then
-      real_to_row[rk] = { lnum = l, key = key }
-    end
-  end
-
-  if strict then
-    local hit = real_to_row[rp]
-    return hit and hit.lnum or nil
-  end
-
-  while rp ~= '' do
-    local hit = real_to_row[rp]
-    if hit then return hit.lnum end
-    local parent = vim.fs.dirname(rp)
-    if parent == rp then break end
-    rp = parent
-  end
-
-  return nil
+  local row = lookup(Path.key, normalized)
+  if row then return row end
+  -- 普通文件未展开或被过滤时，不对整棵树逐个做 realpath
+  if strict and state.root and Path.relative(state.root.path, normalized)
+      and Fs.real_key(file) == Path.key(normalized) then return nil end
+  return lookup(Fs.real_key, file)
 end
 
 H.EMPTY_MATCHED = { abs = {}, rels = {}, positions = {}, total_count = 0 }
@@ -200,7 +172,7 @@ end
 ---@param path string?
 function H.focus_path(state, path)
   if not path or not state.win or not vim.api.nvim_win_is_valid(state.win) then return end
-  local lnum = state.path_to_row and state.path_to_row[path]
+  local lnum = H.find_row(state, path, true)
   if lnum then
     pcall(vim.api.nvim_win_set_cursor, state.win, { lnum, 0 })
   end
@@ -230,7 +202,7 @@ function H.node_under_cursor(state)
   return H.node_at_line(state, lnum)
 end
 
--- 把 buffer 行号映射到 flatten 行（含 group_chain / display_name，供折叠链选层用）。
+-- 把 buffer 行号映射到 flatten 行（含 group_chain / display_name，供折叠链选层用）
 -- 行↔row 偏移与 node_at_line 对齐：过滤模式 rows 从行 1 起，普通模式行 1 为 root、rows 从行 2 起
 ---@param state table
 ---@param lnum integer  1-based buffer 行号

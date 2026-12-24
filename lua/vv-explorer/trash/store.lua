@@ -1,3 +1,4 @@
+local Path = require('vv-utils.path')
 -- 回收站存储与可恢复的文件系统操作
 --
 -- 目录的大小不在移入时同步统计（递归 stat 与 inode 数成正比，大目录会冻结界面）：
@@ -203,14 +204,8 @@ function Store:trash(paths)
 end
 
 local function is_valid_original_path(path)
-  if type(path) ~= 'string' or path:find('\0', 1, true) then return false end
-  -- 只检查原文；normalize 会展开 ~ / 环境变量，不能据此授予自动删除资格。
-  -- 双分隔符 UNC 必须同时有 server 和 share；三个正斜杠仍按 POSIX 根处理。
-  if path:sub(1, 2) == '\\\\' or (path:sub(1, 2) == '//' and path:sub(3, 3) ~= '/') then
-    return path:match('^[/\\][/\\][^/\\]+[/\\][^/\\]+') ~= nil
-  end
-
-  return path:sub(1, 1) == '/' or path:match('^%a:[/\\]') ~= nil
+  -- 只检查原文；不能因展开 ~ 或环境变量而授予自动淘汰资格
+  return type(path) == 'string' and not path:find('\0', 1, true) and Path.is_absolute(path)
 end
 
 local function is_nonnegative_integer(value)
@@ -264,11 +259,7 @@ end
 ---@return string
 function Store:restore(entry)
   local destination = entry.original_path
-  if
-    not destination
-    or destination == '(unknown)'
-    or not vim.startswith(vim.fs.normalize(destination), '/')
-  then
+  if not is_valid_original_path(destination) then
     error('cannot restore: original path unknown (orphan trash entry, missing meta)')
   end
 

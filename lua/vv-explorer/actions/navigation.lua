@@ -125,6 +125,19 @@ function L.attach(M, H)
     vim.notify('vv-explorer: hidden = ' .. tostring(state.opts.hidden))
   end
 
+  function M.toggle_image_preview(state)
+    if not state.opts.image or not state.opts.image.enabled then
+      vim.notify('vv-explorer: image preview is disabled in config', vim.log.levels.WARN)
+      return
+    end
+    state.image_view = not state.image_view
+    vim.notify('vv-explorer: SVG image preview = ' .. (state.image_view and 'on' or 'off'))
+    local node = H.node_under_cursor(state)
+    if node and not node.is_dir then
+      Preview.preview_file(state, node.path)
+    end
+  end
+
   function M.refresh(state)
     Tree.refresh(state.root)
     H.invalidate_filter_index(state)
@@ -387,7 +400,7 @@ function L.attach(M, H)
     if not state.win or not vim.api.nvim_win_is_valid(state.win) then return end
     local target = MainWin.find_main_win(state.win, state)
     if not target or not vim.api.nvim_win_is_valid(target) then return end
-    Scroll.window(target, direction * SCROLL_LINES)
+    Scroll.window(target, direction * SCROLL_LINES * vim.v.count1)
   end
 
   function M.scroll_preview_down(state) scroll_preview(state, 1) end

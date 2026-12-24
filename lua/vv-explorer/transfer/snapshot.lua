@@ -1,3 +1,4 @@
+local Path = require('vv-utils.path')
 -- 文件传输的递归文件系统快照与一致性比较
 
 local uv = vim.uv or vim.loop
@@ -61,8 +62,8 @@ local function snapshot(path)
     while true do
       local name = uv.fs_scandir_next(scan)
       if not name then break end
-      local child = vim.fs.joinpath(current, name)
-      local child_relative = relative == '' and name or vim.fs.joinpath(relative, name)
+      local child = Path.join(current, name)
+      local child_relative = relative == '' and name or Path.join(relative, name)
       if not visit(child, child_relative) then return false end
     end
     return true

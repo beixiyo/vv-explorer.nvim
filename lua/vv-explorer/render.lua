@@ -1,3 +1,4 @@
+local Path = require('vv-utils.path')
 -- 渲染：tree.flatten → buffer 行 + extmark 着色
 -- extmark 列偏移用字节计算（Lua # 给字节长度，与 nvim_buf_set_extmark 一致）
 
@@ -62,12 +63,8 @@ end
 local function format_link_target(target)
   local home = uv.os_homedir()
   if home and home ~= '' then
-    home = vim.fs.normalize(home):gsub('/+$', '')
-    local normalized = vim.fs.normalize(target)
-    if normalized == home then return '~' end
-    if normalized:sub(1, #home + 1) == home .. '/' then
-      return '~' .. normalized:sub(#home + 1)
-    end
+    local relative = Path.relative(home, target)
+    if relative then return relative == '.' and '~' or '~/' .. relative end
   end
   return target
 end
@@ -268,7 +265,7 @@ function M.render(state)
     local node = row.node
     local is_renaming = renaming and renaming[node.path]
     local git_sym = (not is_renaming) and git and git.status_map and Git.symbol_for(git.status_map[node.path])
-    local diag_sym = (not is_renaming) and diag and Diagnostics.symbol_for(diag[node.path])
+    local diag_sym = (not is_renaming) and diag and Diagnostics.symbol_for(diag[Path.key(node.path)])
     local link_display = node.is_symlink
       and resolve_symlink_display(node.path, symlink_mode, node.link_target, node.is_broken, node.is_loop)
       or nil
@@ -328,16 +325,16 @@ function M.render(state)
   end
 end
 
--- 把光标移到 state._pending_reveal 指向的行并清除 pending。
+-- 把光标移到 state._pending_reveal 指向的行并清除 pending
 --
 -- 用 strict 定位（find_row 第三参数）：只在「目标文件自身那一行已渲染」时归位，
 -- 绝不回溯到祖先。否则隐藏/被过滤的文件（dotfile 未跟踪、gitignored）会让光标强制
--- 跳到最近的可见祖先目录行——用户并未要求看那一行。
+-- 跳到最近的可见祖先目录行——用户并未要求看那一行
 --
 -- 定位不到时保留 pending：合法的「暂时不可见」只有一种——「hidden + git tracked」目录
 -- 要等 git 的 is_tracked 异步就绪后才进入 flatten，期间整棵子树被过滤。待 git 完成触发
 -- 的 render_stable 把目标行渲染出来，本函数再归位。真正被永久隐藏的文件则 strict 恒 miss，
--- 光标始终不动，正合预期。
+-- 光标始终不动，正合预期
 ---@param state table
 ---@return boolean positioned  成功归位（已清 pending）返回 true
 function M.try_reveal_cursor(state)
@@ -425,12 +422,12 @@ function M.render_filter(state)
   local path_parts = {}
   for p in pairs(visible) do
     list[#list + 1] = p
-    local rel = p:sub(#cwd + 2)
+    local rel = Path.relative(cwd, p) or p
     local parts = {}
     local current = cwd
 
     for part in rel:gmatch('[^/]+') do
-      current = current .. '/' .. part
+      current = Path.resolve(current, part)
       parts[#parts + 1] = { name = part, path = current }
     end
     path_parts[p] = parts
@@ -470,9 +467,7 @@ function M.render_filter(state)
   local symlink_mode = state.opts.symlink_target
 
   for _, path in ipairs(list) do
-    local rel = path:sub(#cwd + 2)
-    local depth = 0
-    for _ in rel:gmatch('/') do depth = depth + 1 end
+    local depth = #path_parts[path] - 1
 
     local name = vim.fs.basename(path)
     local lstat = uv.fs_lstat(path)
@@ -499,7 +494,7 @@ function M.render_filter(state)
     local diag = state.diagnostics
     local is_renaming = state._lsp_renaming and state._lsp_renaming[path]
     local git_sym = (not is_renaming) and git and git.status_map and Git.symbol_for(git.status_map[path])
-    local diag_sym = (not is_renaming) and diag and Diagnostics.symbol_for(diag[path])
+    local diag_sym = (not is_renaming) and diag and Diagnostics.symbol_for(diag[Path.key(path)])
     local link_display = is_symlink
       and resolve_symlink_display(path, symlink_mode, link_target, is_broken, is_loop)
       or nil
@@ -560,10 +555,10 @@ function M.render_filter(state)
 
   flush(state.buf, lines, extmarks)
 
-  -- 自动滚动到最佳匹配项（fuzzy 模式下 matched.abs[1] 是得分最高的项）。
+  -- 自动滚动到最佳匹配项（fuzzy 模式下 matched.abs[1] 是得分最高的项）
   -- 仅在「过滤结果刚变化」时执行（由 refilter 置 _want_scroll，一次性消费）：
   -- 否则 <C-n>/<C-p> 导航、或预览触发的诊断/git/fs 增量重渲，都会把光标从用户
-  -- 当前所在的 match 强行抢回首个 match，造成光标乱跳。
+  -- 当前所在的 match 强行抢回首个 match，造成光标乱跳
   local want_scroll = f._want_scroll
   f._want_scroll = nil
   if want_scroll and #matched_abs > 0 and state.win and vim.api.nvim_win_is_valid(state.win) then

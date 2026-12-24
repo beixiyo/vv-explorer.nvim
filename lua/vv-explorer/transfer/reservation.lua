@@ -1,3 +1,4 @@
+local Path = require('vv-utils.path')
 -- 文件传输的目标预留、原子清理与恢复路径
 
 local Fs = require('vv-utils.fs')
@@ -11,7 +12,7 @@ local function recovery_sibling(destination)
   local basename = vim.fs.basename(destination)
   for attempt = 1, 100 do
     local suffix = attempt == 1 and ' (recovery)' or (' (recovery %d)'):format(attempt)
-    local candidate = vim.fs.joinpath(directory, basename .. suffix)
+    local candidate = Path.join(directory, basename .. suffix)
     if not Fs.exists(candidate) then return candidate end
   end
   error('unable to allocate a recovery path beside ' .. destination)

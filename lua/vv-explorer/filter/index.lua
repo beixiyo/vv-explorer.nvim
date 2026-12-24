@@ -1,3 +1,4 @@
+local Path = require('vv-utils.path')
 -- 异步构建全树路径索引
 --
 -- Git 与 fd 只负责枚举原始条目；hidden/custom 策略和父目录重建统一在
@@ -39,34 +40,20 @@ local function cancel_bag()
   }
 end
 
----@param line string
----@param scope_prefix string
----@return string
-local function strip_scope(line, scope_prefix)
-  if scope_prefix == '' then return line end
-  if line == scope_prefix then return '' end
-  if line:sub(1, #scope_prefix + 1) == scope_prefix .. '/' then
-    return line:sub(#scope_prefix + 2)
-  end
-  return line
-end
-
 ---@param output_root string
 ---@param stdout string?
 ---@param tracked boolean
----@param scope_prefix string
 ---@return VVExplorerFilterIndexEntry[]
-local function parse_git_paths(output_root, stdout, tracked, scope_prefix)
+local function parse_git_paths(output_root, stdout, tracked)
   local entries = {}
   if not stdout then return entries end
 
   for line in (stdout .. '\0'):gmatch('([^%z]+)%z') do
     local directory = line:sub(-1) == '/'
     if directory then line = line:sub(1, -2) end
-    line = strip_scope(line, scope_prefix)
     if line ~= '' then
       entries[#entries + 1] = {
-        path = vim.fs.joinpath(output_root, line),
+        path = Path.resolve(output_root, line),
         tracked = tracked,
         directory = directory,
       }
@@ -105,33 +92,28 @@ local function run(command, system_opts, bag, on_error, callback)
   return true
 end
 
----@param command_root string
 ---@param output_root string
----@param relative_cwd string
 ---@param bag table
 ---@param on_error fun(error:any)
 ---@param callback fun(entries: VVExplorerFilterIndexEntry[])
 ---@return boolean started
-local function git_worktree_entries(command_root, output_root, relative_cwd, bag, on_error, callback)
+local function git_worktree_entries(output_root, bag, on_error, callback)
   local entries = {}
   local pending = 2
 
   local function collect(result, tracked)
     if result.code == 0 then
-      vim.list_extend(entries, parse_git_paths(output_root, result.stdout, tracked, relative_cwd))
+      vim.list_extend(entries, parse_git_paths(output_root, result.stdout, tracked))
     end
     pending = pending - 1
     if pending == 0 then callback(entries) end
   end
 
-  local tracked = { 'git', '-C', command_root, 'ls-files', '-z', '--cached', '--full-name' }
+  -- 让 Git 从当前目录直接返回相对路径，不从 realpath 剪前缀再拼回逻辑路径
+  local tracked = { 'git', '-C', output_root, 'ls-files', '-z', '--cached', '--', '.' }
   local untracked = {
-    'git', '-C', command_root, 'ls-files', '-z', '--others', '--exclude-standard', '--full-name',
+    'git', '-C', output_root, 'ls-files', '-z', '--others', '--exclude-standard', '--', '.',
   }
-  if relative_cwd ~= '' then
-    vim.list_extend(tracked, { '--', relative_cwd })
-    vim.list_extend(untracked, { '--', relative_cwd })
-  end
 
   if not run(tracked, { text = false }, bag, on_error, function(result)
     collect(result, true)
@@ -142,19 +124,16 @@ local function git_worktree_entries(command_root, output_root, relative_cwd, bag
   end)
 end
 
----@param command_root string
 ---@param output_root string
----@param relative_cwd string
 ---@param bag table
 ---@param on_error fun(error:any)
 ---@param callback fun(entries: VVExplorerFilterIndexEntry[], nested_repos: string[])
 ---@return boolean started
-local function git_ignored_entries(command_root, output_root, relative_cwd, bag, on_error, callback)
+local function git_ignored_entries(output_root, bag, on_error, callback)
   local command = {
-    'git', '-C', command_root, 'ls-files', '-z',
-    '--others', '--ignored', '--exclude-standard', '--directory', '--full-name',
+    'git', '-C', output_root, 'ls-files', '-z',
+    '--others', '--ignored', '--exclude-standard', '--directory', '--', '.',
   }
-  if relative_cwd ~= '' then vim.list_extend(command, { '--', relative_cwd }) end
 
   return run(command, { text = false }, bag, on_error, function(result)
     local entries = {}
@@ -163,15 +142,14 @@ local function git_ignored_entries(command_root, output_root, relative_cwd, bag,
       for line in (result.stdout .. '\0'):gmatch('([^%z]+)%z') do
         local directory = line:sub(-1) == '/'
         if directory then line = line:sub(1, -2) end
-        line = strip_scope(line, relative_cwd)
         if line ~= '' then
-          local absolute = vim.fs.joinpath(output_root, line)
+          local absolute = Path.resolve(output_root, line)
           entries[#entries + 1] = {
             path = absolute,
             tracked = false,
             directory = directory,
           }
-          if directory and vim.uv.fs_stat(vim.fs.joinpath(absolute, '.git')) then
+          if directory and vim.uv.fs_stat(Path.resolve(absolute, '.git')) then
             nested_repos[#nested_repos + 1] = absolute
           end
         end
@@ -194,24 +172,19 @@ local function finish(cwd, opts, entries, on_done)
 end
 
 ---@param cwd string
----@param git_root string
 ---@param opts VVExplorerFilterIndexOpts
 ---@param bag table
 ---@param on_error fun(error:any)
 ---@param on_done fun(paths:string[], is_dir_map:table<string, boolean>)
 ---@return boolean started
-local function build_git(cwd, git_root, opts, bag, on_error, on_done)
-  local real_cwd = vim.uv.fs_realpath(cwd) or cwd
-  local relative_cwd = git_root ~= real_cwd and real_cwd:sub(#git_root + 2) or ''
-  local output_root = cwd
-
-  return git_worktree_entries(git_root, output_root, relative_cwd, bag, on_error, function(entries)
+local function build_git(cwd, opts, bag, on_error, on_done)
+  return git_worktree_entries(cwd, bag, on_error, function(entries)
     if not opts.show_ignored then
       finish(cwd, opts, entries, on_done)
       return
     end
 
-    git_ignored_entries(git_root, output_root, relative_cwd, bag, on_error, function(ignored, nested_repos)
+    git_ignored_entries(cwd, bag, on_error, function(ignored, nested_repos)
       vim.list_extend(entries, ignored)
       if #nested_repos == 0 then
         finish(cwd, opts, entries, on_done)
@@ -220,7 +193,7 @@ local function build_git(cwd, git_root, opts, bag, on_error, on_done)
 
       local pending = #nested_repos
       for _, repo_dir in ipairs(nested_repos) do
-        if not git_worktree_entries(repo_dir, repo_dir, '', bag, on_error, function(nested)
+        if not git_worktree_entries(repo_dir, bag, on_error, function(nested)
           vim.list_extend(entries, nested)
           pending = pending - 1
           if pending == 0 then finish(cwd, opts, entries, on_done) end
@@ -272,15 +245,19 @@ function M.build(cwd, opts, on_done)
   -- 策略仍可放行被跟踪的 dotfile 及其父目录
   if git_root ~= '' then
     local ok = start_pipeline(function()
-      build_git(cwd, git_root, resolved_opts, bag, fail_pipeline, on_done)
+      build_git(cwd, resolved_opts, bag, fail_pipeline, on_done)
     end)
     returned = true
     return ok, bag.cancel
   end
 
-  if vim.fn.executable('fd') ~= 1 then
+  local fd_bin = vim.fn.executable('fd') == 1 and 'fd'
+    or vim.fn.executable('fdfind') == 1 and 'fdfind'
+    or nil
+
+  if not fd_bin then
     vim.notify(
-      "vv-explorer: filter requires 'fd' (not found in $PATH).\n" ..
+      "vv-explorer: filter requires 'fd' (or 'fdfind', not found in $PATH).\n" ..
       "Install: https://github.com/sharkdp/fd#installation\n" ..
       "  macOS:  brew install fd\n" ..
       "  Linux:  apt install fd-find  |  pacman -S fd\n" ..
@@ -291,7 +268,7 @@ function M.build(cwd, opts, on_done)
     return false, bag.cancel
   end
 
-  local command = { 'fd', '--type', 'f', '--type', 'd' }
+  local command = { fd_bin, '--type', 'f', '--type', 'd', '--path-separator=/' }
   if resolved_opts.hidden then command[#command + 1] = '--hidden' end
   if resolved_opts.show_ignored then command[#command + 1] = '--no-ignore' end
   command[#command + 1] = '--exclude'
@@ -310,7 +287,7 @@ function M.build(cwd, opts, on_done)
           local directory = line:sub(-1) == '/'
           if directory then line = line:sub(1, -2) end
           entries[#entries + 1] = {
-            path = vim.fs.joinpath(cwd, line),
+            path = Path.resolve(cwd, line),
             tracked = false,
             directory = directory,
           }
